@@ -50,7 +50,10 @@ from database import (
     kiem_tra_rate_limit,
     don_tin_nhan_cu_3_ngay,
     xoa_lich_su_cuoc_tro_chuyen,
+    ghi_vet,
+    ghi_danh_gia,
 )
+import kiem_tra_gia
 
 # Số CCCD (12 số) / hộ chiếu (1 chữ + 7 số): chatbot cam kết KHÔNG thu trong chat — nếu khách tự gõ
 # thì che đi trước khi lưu lịch sử 3 ngày và trước khi gửi cho AI. Số điện thoại (10 số) không bị che.
@@ -577,7 +580,7 @@ async def chat_attachment(
 
 # ---------------------------------------------------------------- Khách web, không đăng nhập
 # API công khai nên phải tự giới hạn theo IP: mã thiết bị do trình duyệt tự sinh, đổi mã là né được giới hạn theo khách.
-GIOI_HAN_IP_MOI_PHUT = {"chat": 20, "identify": 10, "updates": 240}
+GIOI_HAN_IP_MOI_PHUT = {"chat": 20, "identify": 10, "updates": 240, "danh_gia": 30}
 _LUOT_THEO_IP: dict[str, deque] = {}
 _KHOA_LUOT_IP = threading.Lock()
 _MAY_NOI_BO = {"127.0.0.1", "::1", "localhost"}
@@ -711,6 +714,41 @@ async def web_attachment(
     return await _nhan_tep(file, message, nen, "WEB", device_id, f"web-{device_id}", khach)
 
 
+class DanhGiaRequest(BaseModel):
+    ma_luot: str = Field(pattern=r"^[0-9a-f]{32}$")
+    danh_gia: int = Field(ge=-1, le=1)  # 1 hữu ích, -1 chưa đúng (0 không hợp lệ)
+    ghi_chu: str | None = Field(None, max_length=300)
+
+    @field_validator("danh_gia")
+    @classmethod
+    def _khac_0(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("danh_gia phải là 1 hoặc -1")
+        return v
+
+
+class WebDanhGiaRequest(DanhGiaRequest):
+    device_id: str
+
+    _kiem_tra_thiet_bi = field_validator("device_id")(_kiem_tra_ma_thiet_bi)
+
+
+@app.post("/chat/feedback", status_code=status.HTTP_204_NO_CONTENT)
+def chat_feedback(req: DanhGiaRequest, user_id: str = Depends(lay_nguoi_dung)):
+    """Khách bấm Hữu ích / Chưa đúng dưới câu trả lời. Mã lượt lấy từ "ma_luot" trong câu trả lời /chat."""
+    if not ghi_danh_gia(req.ma_luot, "APP", user_id, req.danh_gia, req.ghi_chu):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy câu trả lời này")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/web/feedback", status_code=status.HTTP_204_NO_CONTENT)
+def web_feedback(req: WebDanhGiaRequest, request: Request):
+    _kiem_tra_gioi_han_ip(request, "danh_gia")
+    if not ghi_danh_gia(req.ma_luot, "WEB", req.device_id, req.danh_gia, req.ghi_chu):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy câu trả lời này")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.get("/web/updates")
 def web_updates(device_id: str, request: Request, after: str | None = None):
     _kiem_tra_gioi_han_ip(request, "updates")
@@ -748,6 +786,21 @@ def ghi_chu_nhan_vien(kenh: str, ma_ngoai: str, session_key: str) -> str | None:
         return None
 
 
+def _ghi_vet_luot(nen: BackgroundTasks, kenh: str, ma_ngoai: str, nhanh: str, cau_hoi: str, ma_tour: list[str], token: dict | None,
+                  bat_dau: float, canh_bao: str | None = None) -> str:
+    """Ghi vết lượt chat (chạy nền sau khi trả lời) và trả mã lượt để khung chat gửi đánh giá Hữu ích / Chưa đúng."""
+    ma_luot = uuid.uuid4().hex
+    nen.add_task(_ghi_vet_an_toan, ma_luot, kenh, ma_ngoai, nhanh, cau_hoi, ma_tour, token, round((time.monotonic() - bat_dau) * 1000), canh_bao)
+    return ma_luot
+
+
+def _ghi_vet_an_toan(*args) -> None:
+    try:
+        ghi_vet(*args)
+    except Exception:
+        pass  # ghi vết hỏng không được làm hỏng câu trả lời
+
+
 def _xu_ly_chat(
     req: ChatRequest,
     nen: BackgroundTasks,
@@ -761,6 +814,7 @@ def _xu_ly_chat(
     """`ma_tin_khach`: mã tin của câu khách gửi trang quản trị (web tạo trước để trả về khung chat, nhờ đó khung chat
     gắn được biểu cảm nhân viên thả vào đúng câu của khách)."""
     don_tin_nhan_cu_3_ngay()
+    bat_dau = time.monotonic()
 
     # [GEMINI] T-003: Khoá session nội bộ f"{user_id}:{conversation_id}"
     session_key = f"{user_id}:{req.conversation_id}"
@@ -893,7 +947,8 @@ def _xu_ly_chat(
         luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
         luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
         nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, reply, None, None, khach)
-        return {"reply": reply, "tours": [], "goi_y": []}
+        ma_luot = _ghi_vet_luot(nen, kenh, ma_ngoai, f"ngoai_pham_vi:{loai_ngoai_le}", req.message, [], None, bat_dau)
+        return {"reply": reply, "tours": [], "goi_y": [], "ma_luot": ma_luot}
 
     lich_su = lay_lich_su(session_key, MAX_HISTORY_TURNS)
 
@@ -915,11 +970,14 @@ def _xu_ly_chat(
         }
 
     con_lai: list[dict] = []
+    canh_bao = None
     if _co_cum_tu(req.message.lower(), TU_KHOA_HOI_HOTLINE):
+        nhanh = "hotline"
         # Hỏi số tổng đài / hotline: trả số THẬT có sẵn trong rules.py, không để AI tự nghĩ ra số.
         tours, goi_y_lam_ro, reply = [], [], TRA_LOI_HOTLINE
     elif hoi_xem_tiep_tour(req.message) and (con_lai_truoc := dat_tour.doc_tour_con_lai(session_key)) is not None:
         # Xem tiếp danh sách theo dịp lễ: trả từ danh sách đã lưu, không gọi AI nên không tốn quota.
+        nhanh = "xem_tiep"
         trang, con_lai = chia_trang_dip(con_lai_truoc)
         dat_tour.ghi_tour_con_lai(session_key, con_lai)
         tours, goi_y_lam_ro = [chuan_hoa_the_tour(t) for t in trang], []
@@ -954,15 +1012,20 @@ def _xu_ly_chat(
 
         try:
             # Không có tour trong tầm giá / nơi không có tour: trả lời viết sẵn (không để AI hỏi vòng vo hay bịa giá).
+            nhanh = "ai"
             if goi_y_gia:
+                nhanh = "viet_san_gia"
                 reply = tra_loi_khong_co_trong_tam_gia(goi_y_gia, req.message)
                 tours = [chuan_hoa_the_tour(t) for t in goi_y_gia["tours"]]  # thẻ theo đúng thứ tự câu trả lời nêu
             elif noi_khong_co and viet_san_duoc:
+                nhanh = "viet_san_noi_khong_co"
                 reply = tra_loi_noi_khong_co_tour(noi_khong_co)
             elif goi_y_gan_dung and viet_san_duoc:
+                nhanh = "viet_san_gan_dung"
                 reply = tra_loi_gan_dung(goi_y_gan_dung)
             elif hoi_cach_dat_tour(req.message) and not mang_xa_hoi:
                 # Câu viết sẵn dẫn về app, không gọi AI (AI hay bảo khách nhắn "gặp nhân viên" để đặt).
+                nhanh = "viet_san_cach_dat"
                 reply = TRA_LOI_CACH_DAT_TOUR
             else:
                 # Dòng phân cách đã hiện sẵn trên thẻ; đưa cho AI thì nó chép lại nguyên văn vào câu trả lời.
@@ -983,10 +1046,16 @@ def _xu_ly_chat(
                 chinh_sach = chinh_sach_tour.khoi_chinh_sach(req.message, tours)
                 reply = hoi_gemini(req.message, [{k: v for k, v in t.items() if k != "phan_cach_truoc"} for t in tours], lich_su, tin_nhan_vien,
                                    ghi_chu_kenh=ghi_chu, **({"chinh_sach": chinh_sach} if chinh_sach else {}))
+                # Giá là thứ khách tin nhất: câu nào AI nêu số tiền không có trong dữ liệu thật thì bỏ câu đó (thẻ tour vẫn hiện giá thật).
+                reply, gia_bia = kiem_tra_gia.loc_gia_bia(
+                    reply, tours, [req.message, chinh_sach or "", tin_nhan_vien or "", *(str(m.get("content") or "") for m in lich_su)])
+                if gia_bia:
+                    canh_bao = "gia_khong_nguon:" + ",".join(map(str, gia_bia[:5]))
         except Exception:
             # AI treo / hết quota / mất mạng: khách vẫn nhận được thẻ tour (đã tìm xong ở trên) thay vì lỗi 500.
             reply = None
         if not reply or not reply.strip():
+            nhanh = "ai_loi" if nhanh == "ai" and not canh_bao else nhanh
             reply = TRA_LOI_KHI_AI_LOI_CO_TOUR if tours else TRA_LOI_KHI_AI_LOI
         if theo_dip and hoi_dip_le_chung(req.message):
             reply = f"Dịp lễ gần nhất là {tours_raw[0]['ten_dip'].removeprefix('dịp ')}.\n\n{reply}"
@@ -1014,8 +1083,10 @@ def _xu_ly_chat(
     luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
     luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
     # Chạy sau khi đã trả lời khách để khách không phải chờ thêm.
-    nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, tra_loi_ghi_lai, tours, lay_token_cau_vua_hoi(), khach)
-    ket_qua = {"reply": reply, "tours": tours, "goi_y": goi_y_lam_ro}
+    token_ai = lay_token_cau_vua_hoi()
+    nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, tra_loi_ghi_lai, tours, token_ai, khach)
+    ma_luot = _ghi_vet_luot(nen, kenh, ma_ngoai, nhanh, req.message, [t["tour_key"] or t["id"] for t in tours], token_ai, bat_dau, canh_bao)
+    ket_qua = {"reply": reply, "tours": tours, "goi_y": goi_y_lam_ro, "ma_luot": ma_luot}
     if nhac:
         ket_qua.update({k: v for k, v in nhac.items() if k in ("choices", "multi", "toi_da")})
     return ket_qua

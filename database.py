@@ -1,3 +1,5 @@
+import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from config import DATABASE_PATH
@@ -34,6 +36,28 @@ def khoi_tao_database():
                 updated_at TEXT DEFAULT (datetime('now'))
             )
         """)
+        # Vết từng lượt chat (đi nhánh nào, tour nào, mất bao lâu, tốn bao nhiêu token, có cảnh báo gì) + đánh giá Hữu ích / Chưa đúng
+        # của khách. Để rà câu bot trả lời sai rồi bổ sung bộ test (bao_cao_chat.py). Giữ 30 ngày.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_trace (
+                id TEXT PRIMARY KEY,
+                created_at TEXT DEFAULT (datetime('now')),
+                kenh TEXT NOT NULL,
+                ma_ngoai TEXT NOT NULL,         -- device_id (web) hoặc user_id (app): chỉ đúng người này mới đánh giá được lượt này
+                nhanh TEXT NOT NULL,            -- đường trả lời: ai, ai_loi, viet_san_gia, ngoai_pham_vi...
+                cau_hoi TEXT NOT NULL,          -- đã che số điện thoại
+                ma_tour TEXT,                   -- JSON danh sách tour_key đã hiện
+                model TEXT,
+                token_vao INTEGER,
+                token_ra INTEGER,
+                ms INTEGER,
+                canh_bao TEXT,
+                danh_gia INTEGER,               -- 1 hữu ích, -1 chưa đúng
+                ghi_chu TEXT,
+                danh_gia_luc TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_trace_created ON chat_trace(created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_session ON chat_messages(session_id)")
         # [GEMINI] T-003: Đảm bảo có cột user_id và index
         cursor = conn.execute("PRAGMA table_info(chat_messages)")
@@ -177,7 +201,33 @@ def thong_ke_tour_hot(gioi_han: int = 10) -> list[dict]:
 def don_tin_nhan_cu_3_ngay() -> int:
     with ket_noi() as conn:
         cursor = conn.execute("DELETE FROM chat_messages WHERE created_at < datetime('now', '-3 days')")
+        conn.execute("DELETE FROM chat_trace WHERE created_at < datetime('now', '-30 days')")
         return cursor.rowcount
+
+
+_MAU_SO_DIEN_THOAI = re.compile(r"(?<!\d)\+?\d(?:[\d .-]{7,13})\d(?!\d)")
+
+
+def ghi_vet(ma_luot: str, kenh: str, ma_ngoai: str, nhanh: str, cau_hoi: str, ma_tour: list[str], token: dict | None,
+            ms: int, canh_bao: str | None = None) -> None:
+    token = token or {}
+    with ket_noi() as conn:
+        conn.execute(
+            """INSERT INTO chat_trace (id, kenh, ma_ngoai, nhanh, cau_hoi, ma_tour, model, token_vao, token_ra, ms, canh_bao)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (ma_luot, kenh, ma_ngoai, nhanh, _MAU_SO_DIEN_THOAI.sub("[SĐT]", cau_hoi)[:500], json.dumps(ma_tour, ensure_ascii=False),
+             token.get("model"), token.get("inputTokens"), token.get("outputTokens"), ms, canh_bao),
+        )
+
+
+def ghi_danh_gia(ma_luot: str, kenh: str, ma_ngoai: str, danh_gia: int, ghi_chu: str | None) -> bool:
+    """Chỉ đúng người đã nhận câu trả lời đó (cùng kênh + mã) mới ghi được. Đánh giá lại thì ghi đè."""
+    with ket_noi() as conn:
+        cursor = conn.execute(
+            "UPDATE chat_trace SET danh_gia = ?, ghi_chu = ?, danh_gia_luc = datetime('now') WHERE id = ? AND kenh = ? AND ma_ngoai = ?",
+            (danh_gia, (ghi_chu or "").strip()[:300] or None, ma_luot, kenh, ma_ngoai),
+        )
+        return cursor.rowcount > 0
 
 
 # [GEMINI] T-003: Xoá lịch sử cuộc trò chuyện của đúng người dùng

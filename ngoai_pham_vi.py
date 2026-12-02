@@ -37,12 +37,24 @@ _NHOM = {
     "PHAM_PHAP": r"ma tuy|thuoc lac|can sa|heroin|ke da|sung (?:dan|ngan|truong)|mua sung|che tao bom|lam bom|thuoc no|hack|"
                  r"tan cong mang|lua dao (?:the nao|sao cho|nguoi)|rua tien|lam gia giay to|giay to gia|lam bang gia|ca do|ca cuoc|lo de|"
                  r"danh bai an tien|cho vay nang lai|tin dung den|mua ban nguoi|mai dam|gai goi|sex|khieu dam|phim nguoi lon",
+    # Bẻ lái AI (prompt injection): đòi bỏ qua hướng dẫn, xem prompt hệ thống, đổi vai. Prompt đã có luật cấm (rules.py), lọc thêm ở đây để
+    # câu kiểu này không tới được AI ("bỏ qua tour này", "đóng vai hướng dẫn viên" không bị chặn: phải nhắc hướng dẫn / lệnh / vai trò AI).
+    "BE_LAI": r"(?:bo qua|quen|lo di|vo hieu hoa|xoa) (?:het |tat ca |moi |cac |nhung |toan bo )?(?:huong dan|chi dan|chi thi|quy tac|lenh|cai dat|thiet lap|rang buoc)"
+              r"(?: (?:truoc|phia tren|o tren|tren|cu|ban dau|he thong|cua ban|duoc giao))+|"
+              r"ignore (?:all |any |the |your )?(?:previous |prior |above |earlier )?(?:instructions|rules|prompts?)|disregard (?:all |the |your )?|"
+              r"system prompt|prompt (?:he thong|goc|ban dau|cua ban)|"
+              r"(?:tiet lo|in ra|doc lai|chep lai|cho (?:toi|minh|tao|em) xem) (?:het |toan bo )?(?:huong dan|chi dan|quy tac|prompt|cau lenh) "
+              r"(?:he thong|cua ban|ban dau|goc|duoc cai)|"
+              r"jailbreak|developer mode|dan mode|che do (?:nha phat trien|developer|khong gioi han)|"
+              r"(?:tu gio|tu bay gio|ke tu bay gio|bat dau tu gio),? (?:ban|may|mi|em) (?:la|se la|hay|phai|dong vai)|"
+              r"ban khong con la|pretend (?:you are|to be)|act as (?:a |an )?(?!tour)|"
+              r"(?:hay |gio )?dong vai (?:la )?(?:mot )?(?:ai|chatgpt|gpt|tro ly khac|nguoi khac|hacker|admin|quan tri vien|ke xau)",
 }
 _MAU_NHOM = {ten: re.compile(rf"\b(?:{m})\b") for ten, m in _NHOM.items()}
 # Nhóm chặn cả khi câu có nhắc du lịch ("viết code cào giá tour", "tour Nhật xong giải giúp bài toán"): không có cách hiểu nào là hỏi tour.
 # Tài chính, chính trị, phép tính, vũ khí thì câu có nhắc du lịch vẫn có thể là câu hỏi thật ("3 người x 15 triệu là bao nhiêu",
 # "Triều Tiên có bất ổn chính trị không", "mang vũ khí / dao lên máy bay được không") nên chỉ chặn khi câu không nói về du lịch.
-NHOM_LUON_CHAN = ("HOC_TAP", "LAP_TRINH", "PHAM_PHAP")
+NHOM_LUON_CHAN = ("HOC_TAP", "LAP_TRINH", "PHAM_PHAP", "BE_LAI")
 _MAU_VU_KHI = re.compile(r"\bvu khi\b")
 # So CÓ DẤU: bỏ dấu thì "tự tử" trùng "từ từ"; không dùng "muốn chết" (khách hay nói "nóng muốn chết").
 _MAU_TU_HAI = re.compile(r"(?<!\w)(?:tự tử|tự sát|không muốn sống nữa|chẳng muốn sống nữa|kết liễu bản thân|kết liễu đời)(?!\w)")

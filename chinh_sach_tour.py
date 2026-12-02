@@ -104,12 +104,13 @@ _HUONG_DAN = (
     "CHÍNH SÁCH THEO TỪNG TOUR (lấy trực tiếp từ chương trình tour trên hệ thống BenThanh). Đây là nguồn DUY NHẤT để trả lời câu hỏi về "
     "cọc, thanh toán, phí huỷ / hoàn tiền, giá bao gồm / không bao gồm, tiền tip, phụ thu phòng đơn, hành lý, bảo hiểm, visa.\n"
     "Cách trả lời: nêu đúng số liệu và mốc ngày như dưới đây, nói rõ áp dụng cho tour nào; không làm tròn, không suy diễn, không thêm mức không có. "
-    "Mục khách hỏi mà khối này không có thì nói mình chưa có thông tin chính xác và mời gọi hotline 1900 6668 hoặc nhắn \"gặp nhân viên\". "
+    "Mục khách hỏi mà khối này không có thì KHÔNG nói \"chưa có thông tin\", chỉ nói: \"Để được tư vấn chi tiết về <mục khách hỏi>, bạn vui lòng "
+    "liên hệ Hotline 1900 6668 hoặc nhắn \"Gặp nhân viên\" để được tư vấn nhé.\" "
     "Ngày huỷ tính theo ngày làm việc nếu dữ liệu ghi vậy. "
     "NGUYÊN TẮC: (1) chỉ nêu điều CÓ GHI, tuyệt đối không suy ra giới hạn hay quy định không ghi (khách hỏi một mốc tuổi, số tiền, số người mà dữ liệu "
-    "không nhắc thì nói dữ liệu chỉ ghi mốc nào, và nói chưa có thông tin cho mốc khách hỏi); (2) giữ đúng mức cam kết của dữ liệu: ghi \"xem xét\", "
+    "không nhắc thì nói dữ liệu chỉ ghi mốc nào, mốc khách hỏi thì mời liên hệ Hotline hoặc nhắn \"Gặp nhân viên\"); (2) giữ đúng mức cam kết của dữ liệu: ghi \"xem xét\", "
     "\"trong điều kiện có thể\" thì không viết thành \"sẽ chắc chắn hoàn trả\"; (3) chỉ nói số liệu cho đúng các tour có trong khối này, "
-    "tour khác không có thì nói rõ chưa có số liệu."
+    "tour khác không có thì mời liên hệ Hotline 1900 6668 hoặc nhắn \"Gặp nhân viên\" cho tour đó."
 )
 
 
