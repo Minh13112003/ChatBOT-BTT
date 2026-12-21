@@ -222,7 +222,7 @@ def tra_loi_noi_khong_co_tour(noi: str, mang_xa_hoi: bool = False, cung_thoi_gia
     else:
         cau += " Bạn có thể"
     return cau + (
-        " tham khảo các điểm đến khác đang mở bán (ví dụ Nhật Bản, Hàn Quốc, Châu Âu, Đà Lạt, Phú Quốc), hoặc nhắn “gặp nhân viên” để được "
+        " cho mình biết nếu bạn muốn tham khảo điểm đến khác, hoặc nhắn “gặp nhân viên” để được "
         "tư vấn tour theo yêu cầu nhé."
     )
 

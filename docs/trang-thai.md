@@ -148,3 +148,5 @@ File thay đổi: `llm_gemini.py`, `main.py`, `moderation.py`, `rag.py`, `rules.
 - 21/12: bổ sung form số khách, lưu ý, Việt/Anh và lưu tin bấm nút về hộp thư quản trị (trong bản cập nhật 21/12).
 
 - 21/12: VPS build Docker lỗi khi ChromaDB gọi `Tokenizer.enable_truncation`. Khóa thêm `tokenizers==0.23.2` trong `deploy/constraints.txt` để dùng API tương thích với ChromaDB 1.5.9. Cần build lại trên VPS để kiểm tra.
+
+- 21/12: sửa lỗi khách hỏi Triều Tiên nhưng nhận tour Nhật, Châu Âu và Đà Nẵng. Nhận tên điểm đến gõ thiếu dấu và cách gọi “tour Triều”; xét điểm đến mới không có tour trước khi kế thừa lịch sử. Mở rộng “tour nhat” theo ngữ cảnh để chỉ lọc Nhật Bản, không nhầm với “tour re nhat”. Nếu điểm đến chưa có tour và khách không yêu cầu thời gian cụ thể, trả câu viết sẵn hỏi khách có muốn xem điểm đến khác không, không tự kèm thẻ tour khác. Kiểm tra kho mới (202 lượt): mọi cách viết Triều Tiên đều trả 0 thẻ, Nhật chỉ trả 4 tour Nhật, Đà Nẵng chỉ trả tour Đà Nẵng. 760 test toàn bộ: 744 đạt, 13 bỏ qua, 3 lỗi cũ Đồng Tháp/Tết Dương lịch. Chạy lại các test hồi quy sau khi bổ sung “tour nhat” đều đạt. Chưa kiểm chứng trên VPS.

@@ -945,6 +945,16 @@ _MAU_VIET_TAT_NGAN = re.compile(
 )
 
 
+# Tên gọi ngắn “tour Triều”, “tour nhat” chỉ mở rộng ngay sau từ chỉ đi tour.
+# Không nhầm với “triệu” hoặc “tour rẻ nhất”, và không thêm tên trùng nếu đã gõ đầy đủ.
+_TEN_TOUR_NGAN = {"triều": "Triều Tiên", "trieu": "Triều Tiên", "nhat": "Nhật Bản"}
+_MAU_TEN_TOUR_NGAN = re.compile(
+    r"(?<!\w)(tour(?:\s+(?:đi|di))?|đi|di)\s+(triều|trieu|nhat)"
+    r"(?=\s*(?:$|[?!.]|\d|(?:có|co|còn|con|không|khong|ko|kpo|chưa|chua|tháng|thang|ngày|ngay|giá|gia|bao|nào|nao|ạ|a)\b))",
+    re.IGNORECASE,
+)
+
+
 def mo_rong_viet_tat(cau_hoi: str) -> str:
     """Đổi tên địa điểm viết tắt thành tên đầy đủ ("tour TLan" -> "tour Thái Lan", "đi PQ" -> "đi Phú Quốc") trước khi tìm tour."""
     if not cau_hoi:
@@ -954,7 +964,8 @@ def mo_rong_viet_tat(cau_hoi: str) -> str:
         if m.group(2).lower() == "cam" and re.match(r"\s*(ranh|lâm|lam)\b", m.string[m.end():], re.IGNORECASE):
             return m.group(0)  # "tour Cam Ranh", "đi Cam Lâm" là địa danh trong nước
         return f"{m.group(1)} {_VIET_TAT_NGAN[m.group(2).lower()]}"
-    return _MAU_VIET_TAT_NGAN.sub(doi, cau)
+    cau = _MAU_VIET_TAT_NGAN.sub(doi, cau)
+    return _MAU_TEN_TOUR_NGAN.sub(lambda m: f"{m[1]} {_TEN_TOUR_NGAN[m[2].lower()]}", cau)
 
 
 def trich_diem_den(cau_hoi: str) -> str | None:
@@ -1308,7 +1319,7 @@ def dia_danh_khong_co_tour(cau_hoi: str) -> str | None:
     (1) địa danh trong DIA_DANH_PHO_BIEN (rules.py); (2) cụm VIẾT HOA ngay sau "tour"/"du lịch"/"đi"/"sang"/
     "đến"/"tới" ("tour Bình Hưng") mà không tour nào có đủ các chữ đó trong tên.
     Trả về TÊN nơi đó (viết hoa chữ đầu) để trả lời thẳng "chưa có tour đi …"; None nếu không phải trường hợp này."""
-    cau_hoi = unicodedata.normalize("NFC", cau_hoi)
+    cau_hoi = mo_rong_viet_tat(cau_hoi)
     cau_hoi_thuong = cau_hoi.lower()
     # Kể chuyện đã đi ("mới đi TQ về nè", "vừa qua Nhật rồi") không phải hỏi tour đi nơi đó (bug thật: trả "chưa có tour đi TQ").
     if re.search(r"(mới|vừa|đã|năm ngoái|năm rồi)\s+(đi|du lịch|qua|sang).{0,30}(về|rồi)", cau_hoi_thuong):
@@ -1318,12 +1329,14 @@ def dia_danh_khong_co_tour(cau_hoi: str) -> str | None:
     van_ban = [" ".join(re.findall(r"\w+", v)) for v in van_ban]
     bo_tu = [set(v.split()) for v in van_ban]
 
-    go_khong_dau = cau_hoi_thuong == bo_dau(cau_hoi_thuong)
     for dia_danh in DIA_DANH_PHO_BIEN:
         khong_dau = bo_dau(dia_danh)
-        co_trong_cau = alias_khop(dia_danh, cau_hoi_thuong) != -1 or (
-            go_khong_dau and dia_danh not in _DIA_DANH_CHI_SO_CO_DAU and alias_khop(khong_dau, cau_hoi_thuong) != -1
-        )
+        co_trong_cau = alias_khop(dia_danh, cau_hoi_thuong) != -1
+        if not co_trong_cau and dia_danh not in _DIA_DANH_CHI_SO_CO_DAU:
+            # So từng chữ có dấu hoặc không dấu, vì khách có thể chỉ gõ thiếu dấu ở tên nước
+            # (“có tour đi trieu tien ko”). Giữ dấu đã gõ để phân biệt “triệu tiền” với “Triều Tiên”.
+            mau = r"\s+".join(f"(?:{re.escape(t)}|{re.escape(bo_dau(t))})" for t in dia_danh.split())
+            co_trong_cau = bool(re.search(rf"(?<!\w){mau}(?!\w)", cau_hoi_thuong))
         if co_trong_cau and not any(alias_khop(khong_dau, v) != -1 for v in van_ban):
             return " ".join(w[:1].upper() + w[1:] for w in dia_danh.split())
 
@@ -1722,8 +1735,7 @@ def _tim_tour_chua_phan_nhom(
     đưa gì, trong khi có tour 12,69 triệu).
     goi_y_gan_dung (cũng để nhận kết quả): không tour nào khớp đủ điều kiện nhưng có tour tương tự, xem _tim_tour_gan_dung()."""
     cau_hoi_thuong = cau_hoi.lower()
-    if "độc lạ" in cau_hoi_thuong or "doc la" in cau_hoi_thuong:
-        return tim_tour_doc_la()
+    hoi_doc_la = "độc lạ" in cau_hoi_thuong or "doc la" in cau_hoi_thuong
 
     # "3n2d" = 3 ngày 2 đêm, không phải "2 đồng": bỏ khỏi câu trước khi tìm ngân sách
     cau_hoi_gia = re.sub(r"(?<!\w)\d{1,2}\s*n\s*\d{1,2}\s*[dđ](?!\w)", " ", cau_hoi, flags=re.IGNORECASE)
@@ -1792,6 +1804,12 @@ def _tim_tour_chua_phan_nhom(
         # "tour cao cấp" -> tour nửa giá cao, "team building" -> tour phù hợp.
         the_loai = None
     co_gia = bool(khoang_ngan_sach) or ngan_sach is not None or muon_cao_hon_nhe or muon_thap_hon_nhe
+    # Điểm đến mới đã nêu rõ nhưng chưa có tour phải được nhận ra TRƯỚC khi kế thừa lịch sử.
+    # Nếu khách vừa hỏi Nhật rồi hỏi Triều Tiên kèm tháng/giá/số ngày, không được lấy lại Nhật.
+    if not diem_den and not loc_ten and not la_phu_dinh_diem_den and hoi_diem_den_khong_co_tour(cau_hoi):
+        return []
+    if hoi_doc_la and not (diem_den or loc_ten or la_phu_dinh_diem_den):
+        return tim_tour_doc_la()
     # CÂU NỐI TIẾP: không nêu điểm đến nhưng thêm điều kiện ("dưới 10 triệu thôi", "tháng 12 có đi không") hoặc nói
     # "tour đó" -> hiểu là điểm đến khách vừa hỏi ở các câu trước.
     if lich_su and not (diem_den or bi_loai or loai_hinh or loc_ten or la_phu_dinh_diem_den):
@@ -1812,10 +1830,6 @@ def _tim_tour_chua_phan_nhom(
         hoi_chung_ve_tour(cau_hoi) and not (co_dieu_kien_cung or co_gia)
     ):
         return []
-    # Nêu rõ một nơi công ty KHÔNG có tour ("tour Nam Cực", "tour Mỹ") -> rỗng, không đưa tour nơi khác như thể khớp.
-    if not diem_den and not loc_ten and not la_phu_dinh_diem_den and hoi_diem_den_khong_co_tour(cau_hoi):
-        return []
-
     nhieu_noi_khong_so_sanh = not (co_gia or thang_khoi_hanh or loai_hinh or dieu_kien_so_ngay or la_phu_dinh_diem_den or bo_loc_ngay or loc_ten)
     if hoi_so_sanh_diem_den(cau_hoi) or nhieu_noi_khong_so_sanh:
         # Khách SO SÁNH nhiều điểm đến ("Đà Lạt hay Phú Quốc rẻ hơn") — kiểm

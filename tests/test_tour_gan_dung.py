@@ -71,6 +71,32 @@ class TimTourGanDung(NenDuLieuGia):
             with self.subTest(cau=cau):
                 self.assertEqual(self.tim(cau), ([], {}))
 
+    def test_trieu_tien_go_thieu_dau_khong_tra_tour_noi_khac(self):
+        for cau in ("có tour đi triều tien kpo", "có tour đi trieu tien ko", "tour triều không", "tour Triều", "tour trieu gia bao nhieu", "tour Triều Tiên độc lạ"):
+            with self.subTest(cau=cau):
+                self.assertEqual(rag.dia_danh_khong_co_tour(cau), "Triều Tiên")
+                self.assertEqual(self.tim(cau), ([], {}))
+        self.assertIsNone(rag.dia_danh_khong_co_tour("tour tầm 5 triệu tiền Việt"))
+
+    def test_tour_nhat_viet_khong_dau_chi_tra_tour_nhat(self):
+        for cau in ("tour Nhật", "tour nhat", "co tour di nhat ko", "tour nhat co khong", "tour nhat gia bao nhieu"):
+            with self.subTest(cau=cau):
+                tours, _ = self.tim(cau)
+                self.assertTrue(tours)
+                self.assertEqual({t["diem_den"] for t in tours}, {"Nhật Bản"})
+        self.assertIsNone(rag.trich_diem_den("tour re nhat"))
+
+    def test_noi_moi_khong_co_tour_khong_ke_thua_diem_den_cu(self):
+        lich_su = [{"role": "user", "content": "tour Nhật Bản tháng 1"},
+                   {"role": "assistant", "content": "Có tour Nhật Bản."}]
+        for cau in ("tour Triều Tiên tháng 1", "tour Triều Tiên 6 ngày", "tour trieu tien dưới 30 triệu"):
+            with self.subTest(cau=cau):
+                gan_dung = {}
+                gia = {}
+                self.assertEqual(rag.tim_tour_lien_quan(cau, lich_su=lich_su, goi_y_gan_dung=gan_dung, goi_y_gia=gia), [])
+                self.assertEqual(gan_dung, {})
+                self.assertEqual(gia, {})
+
     def test_khong_neu_diem_den_thi_giu_it_nhat_mot_dieu_kien(self):
         _, goi_y = self.tim("tour Tết 20 ngày")
         self.assertEqual(set(self.ids(goi_y)), {"tq-tet", "nb-6"})
@@ -117,6 +143,20 @@ class CauTraLoi(unittest.TestCase):
 
 
 class QuaApiChat(NenTest):
+    def test_chuyen_tu_nhat_ban_sang_trieu_tien_khong_hien_the_lac_de(self):
+        kho = mock.Mock()
+        kho.get.return_value = {"metadatas": [dict(t) for t in DU_LIEU]}
+        kho.query.return_value = {"metadatas": [[dict(t) for t in DU_LIEU]]}
+        with mock.patch.object(rag, "_collection", kho), mock.patch.object(main, "tim_tour_lien_quan", rag.tim_tour_lien_quan):
+            res = self.gui("tour Nhật Bản")
+            self.assertTrue(res["tours"])
+            self.assertTrue(all(t["diem_den"] == "Nhật Bản" for t in res["tours"]))
+            self.gemini.reset_mock()
+            res = self.gui("có tour đi trieu tien ko")
+            self.assertIn("chưa có tour đi Triều Tiên", res["reply"])
+            self.assertEqual(res["tours"], [])
+            self.gemini.assert_not_called()
+
     def test_tra_cau_viet_san_kem_the_khong_goi_ai(self):
         def tim(cau, *a, goi_y_gan_dung=None, **k):
             goi_y_gan_dung.update(noi="Trung Quốc", yeu_cau=["kéo dài 6 ngày", "vào dịp Tết"], tours=[dict(TQ_TET)])
