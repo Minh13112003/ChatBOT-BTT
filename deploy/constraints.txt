@@ -5,6 +5,8 @@ openai==3.16.2
 httpx==0.28.1
 python-multipart==0.0.33
 chromadb==1.5.9
+# Chroma 1.5.9 dùng enable_truncation/enable_padding; Tokenizers 1.x đổi API.
+tokenizers==0.23.2
 onnxruntime==1.30.0
 python-dotenv==1.2.3
 psycopg==3.3.8

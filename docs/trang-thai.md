@@ -146,3 +146,5 @@ File thay đổi: `llm_gemini.py`, `main.py`, `moderation.py`, `rag.py`, `rules.
 - 21/12: sửa lỗi hỏi tour khác khi đang đặt/sửa đơn, thêm test cho app và web (trong bản cập nhật 21/12).
 
 - 21/12: bổ sung form số khách, lưu ý, Việt/Anh và lưu tin bấm nút về hộp thư quản trị (trong bản cập nhật 21/12).
+
+- 21/12: VPS build Docker lỗi khi ChromaDB gọi `Tokenizer.enable_truncation`. Khóa thêm `tokenizers==0.23.2` trong `deploy/constraints.txt` để dùng API tương thích với ChromaDB 1.5.9. Cần build lại trên VPS để kiểm tra.
