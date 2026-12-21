@@ -62,6 +62,35 @@ def trich_thang_khoi_hanh(cau_hoi: str) -> int | None:
     return thang if 1 <= thang <= 12 else None
 
 
+# "tháng 1 + 2", "tháng 1 và tháng 2", "tháng 1, 2", "tháng 1-3" (bug thật 2026-12: "báo giá + lịch tháng 1 + 2" chỉ lọc tháng 1, bot nói
+# tháng 2 không có lịch Hàn Quốc trong khi có 06/02). Số sau dấu nối không được là số ngày / người / tiền.
+_MAU_NOI_THANG = re.compile(
+    r"\s*(\+|,|&|-|–|và|va|hoặc|hoac|với|voi|đến|den|tới|toi|hay)\s*(?:tháng|thang|t)?\s*(\d{1,2})(?!\d)"
+    r"(?!\s*(?:ngày|ngay|đêm|dem|người|nguoi|khách|khach|triệu|trieu|tr\b|củ|cu\b|n\b|đ\b|/))",
+    re.IGNORECASE,
+)
+
+
+def trich_cac_thang_khoi_hanh(cau_hoi: str) -> list[int]:
+    """Mọi tháng khởi hành khách nêu, theo thứ tự trong câu; "tháng 1-3" là tháng 1, 2, 3. [] nếu không nêu tháng nào."""
+    dau = trich_thang_khoi_hanh(cau_hoi)
+    if dau is None:
+        return []
+    m = re.search(r"tháng\s*(\d{1,2})|thang\s*(\d{1,2})|(?<!\w)t(\d{1,2})(?!\w)", cau_hoi, re.IGNORECASE)
+    cac = [dau]
+    vi_tri = m.end()
+    while (n := _MAU_NOI_THANG.match(cau_hoi, vi_tri)) is not None:
+        thang = int(n.group(2))
+        if not 1 <= thang <= 12:
+            break
+        if n.group(1) in ("-", "–", "đến", "den", "tới", "toi") and thang > cac[-1]:
+            cac.extend(range(cac[-1] + 1, thang + 1))
+        elif thang not in cac:
+            cac.append(thang)
+        vi_tri = n.end()
+    return cac
+
+
 def trich_khoang_ngan_sach(cau_hoi: str) -> tuple[int, int] | None:
     """Khách nêu RÕ 2 đầu khoảng — "từ 8 triệu đến 12 triệu", "8tr-12tr",
     "khoảng 8-12 triệu". Phải kiểm tra TRƯỚC trich_ngan_sach(), nếu không
@@ -110,7 +139,17 @@ def hoi_muc_san_ngan_sach(cau_hoi: str) -> bool:
     return bool(_MAU_MUC_SAN.search(cau_hoi.lower()))
 
 
+_MAU_SO_TIEN_GIAM = re.compile(
+    r"(?:giảm|giám|giam|bớt|bot|ưu đãi|uu dai|khuyến mãi|khuyen mai|voucher|tặng|trợ giá|tro gia)\s*(?:giá\s*|gia\s*)?"
+    r"\d+(?:[.,]\d+)?\s*(?:triệu|trieu|tr|củ|k\b|nghìn|ngàn|ngan|đ\b|d\b|vnđ|vnd)?",
+    re.IGNORECASE,
+)
+
+
 def trich_ngan_sach(cau_hoi: str) -> int | None:
+    # Số tiền đi sau "giảm / ưu đãi / voucher" là mức giảm, không phải ngân sách (bug thật 2026-12:
+    # "Tour Hàn có Jeju, mỗi người giảm 2 triệu" bị trả "chưa có tour Jeju nào dưới 2 triệu").
+    cau_hoi = _MAU_SO_TIEN_GIAM.sub(" ", cau_hoi)
     # Dạng "2 triệu" / "2tr" — số nhỏ, nhân lên thành đồng (kể cả gõ không dấu "2 trieu").
     # Nhận cả số lẻ "7,5 triệu" / "7.5tr" — bug thật: chỉ bắt (\d+) nên "dưới 7,5 triệu" bị hiểu thành 5 triệu.
     # "7tr5" = 7,5 triệu (cách viết tắt rất hay gặp)
@@ -127,7 +166,9 @@ def trich_ngan_sach(cau_hoi: str) -> int | None:
     m = re.search(r"(\d[\d.,]*\d|\d)\s*(đ\b|d\b|vnd|vnđ|đồng|dong\b)", cau_hoi, re.IGNORECASE)
     if m:
         so = re.sub(r"[.,]", "", m.group(1))
-        if so.isdigit():
+        # Số nhỏ kèm "đ"/"d" là số đêm ("4N3Đ", "chỉ có 3đ"), không phải tiền (bug thật 2026-12:
+        # "có tour 5n4đ ko hay chỉ có 3đ" bị trả "chưa có tour Hồng Kông nào dưới 3 đ").
+        if so.isdigit() and int(so) >= 1000:
             return int(so)
 
     return None
@@ -324,10 +365,11 @@ def tim_tour_doc_la() -> list[dict]:
     return _dedup_theo_ten(tours)
 
 
-def loc_theo_thang(tours: list[dict], thang: int) -> list[dict]:
+def loc_theo_thang(tours: list[dict], thang: int | list[int]) -> list[dict]:
     """Mỗi record là 1 LƯỢT khởi hành riêng (xem sync_tours.py) nên chỉ cần
-    so khớp trực tiếp tháng trong "ngay_khoi_hanh" (format "YYYY-MM-DD")."""
-    return [t for t in tours if t["ngay_khoi_hanh"][5:7] == f"{thang:02d}"]
+    so khớp trực tiếp tháng trong "ngay_khoi_hanh" (format "YYYY-MM-DD"). Nhận 1 tháng hoặc danh sách tháng."""
+    cac = {f"{t:02d}" for t in (thang if isinstance(thang, list) else [thang])}
+    return [t for t in tours if t["ngay_khoi_hanh"][5:7] in cac]
 
 
 def _so_ngay_giua() -> float:
@@ -503,9 +545,81 @@ _CAC_DIP_LE = (
 )
 
 
+_DIP_CHUNG = ("vào dịp Tết", "vào dịp lễ")
+
+
 def trich_dip_le(cau_hoi: str) -> DipLe | None:
+    """Dịp khách nêu. Nêu từ 2 dịp cụ thể ("Tết Tây lẫn Tết Ta") thì gộp thành 1 dịp chứa cả hai (bug thật 2026-12: chỉ lấy Tết Âm,
+    bot nói không có tour Tết Dương lịch trong khi có Hàn Quốc 01/01, Đài Loan 30/12)."""
     kd = bo_dau(unicodedata.normalize("NFC", cau_hoi).lower())
-    return next((dip for dip in _CAC_DIP_LE if re.search(dip.mau, kd)), None)
+    cac = [dip for dip in _CAC_DIP_LE if re.search(dip.mau, kd)]
+    cu_the = [dip for dip in cac if dip.mo_ta not in _DIP_CHUNG]
+    if len(cu_the) < 2:
+        return cac[0] if cac else None
+    cu_the.sort(key=lambda d: re.search(d.mau, kd).start())  # đọc theo thứ tự khách nói
+    return DipLe(
+        "vào dịp " + " và ".join(d.mo_ta.removeprefix("vào dịp ") for d in cu_the),
+        "|".join(f"(?:{d.mau})" for d in cu_the),
+        "|".join(f"(?:{d.tu_trong_ten})" for d in cu_the),
+        lambda nam: [k for d in cu_the for k in d.cac_khoang(nam)],
+    )
+
+
+# "mùng 2 Tết", "mùng 1" (không phải "mùng 1 tháng 5"): ngày dương của mùng đó trong Tết Âm sắp tới.
+_MAU_MUNG_TET = re.compile(r"\bmung\s*(\d{1,2})\b(?!\s*(?:thang|/|-|\.))")
+
+
+def mung_1_tet_sap_toi(hom_nay: date | None = None) -> date | None:
+    """Mùng 1 của Tết Âm chưa qua hết (còn trong 10 ngày Tết vẫn tính)."""
+    hom_nay = hom_nay or date.today()
+    return next((m for _, m in sorted(_MUNG_1_TET_AM.items()) if m + timedelta(days=9) >= hom_nay), None)
+
+
+def cac_ngay_mung_tet(cau_hoi: str, hom_nay: date | None = None) -> list[date]:
+    hom_nay = hom_nay or date.today()
+    kd = bo_dau(unicodedata.normalize("NFC", cau_hoi).lower())
+    ra: list[date] = []
+    for m in _MAU_MUNG_TET.finditer(kd):
+        n = int(m.group(1))
+        if not 1 <= n <= 10:
+            continue
+        d = next((mung_1 + timedelta(days=n - 1) for _, mung_1 in sorted(_MUNG_1_TET_AM.items())
+                  if mung_1 + timedelta(days=n - 1) >= hom_nay), None)
+        if d and d not in ra:
+            ra.append(d)
+    return ra
+
+
+def cac_ngay_cu_the(cau_hoi: str, hom_nay: date | None = None) -> list[date]:
+    """Mọi ngày khởi hành cụ thể khách nêu ("ngày 25/1", "đi 1/2 và 3/2", "mùng 2 Tết"), quy ra ngày thật sắp tới."""
+    hom_nay = hom_nay or date.today()
+    c = unicodedata.normalize("NFC", cau_hoi).lower()
+    ra = cac_ngay_mung_tet(cau_hoi, hom_nay)
+    vi_tri = 0
+    while (mm := _MAU_NGAY_CU_THE.search(c, vi_tri)) is not None:
+        vi_tri = mm.end()
+        ngay_, thang_ = int(mm.group(1)), int(mm.group(2))
+        d = _ngay_sap_toi(ngay_, thang_, hom_nay)
+        if d and d not in ra:
+            ra.append(d)
+        # "đi 1/2 và 3/2": ngày thứ hai không có chữ "đi"/"ngày" đứng trước.
+        while (n := re.match(r"\s*(?:,|và|va|hoặc|hoac|với|voi|&|\+|hay)\s*(\d{1,2})\s*/\s*(\d{1,2})(?![\d/])", c[vi_tri:])) is not None:
+            d = _ngay_sap_toi(int(n.group(1)), int(n.group(2)), hom_nay)
+            if d and d not in ra:
+                ra.append(d)
+            vi_tri += n.end()
+    return ra
+
+
+def _ngay_sap_toi(ngay_: int, thang_: int, hom_nay: date) -> date | None:
+    for nam in (hom_nay.year, hom_nay.year + 1):
+        try:
+            d = date(nam, thang_, ngay_)
+        except ValueError:
+            return None
+        if d >= hom_nay:
+            return d
+    return None
 
 
 def tour_dung_ten_dip(m: dict, dip: DipLe) -> bool:
@@ -539,6 +653,11 @@ def trich_bo_loc_ngay(cau_hoi: str, hom_nay: date | None = None):
     def md(m: dict) -> tuple[int, int]:
         return int(m["ngay_khoi_hanh"][5:7]), int(m["ngay_khoi_hanh"][8:10])
 
+    mung = cac_ngay_mung_tet(cau_hoi, hom_nay)
+    if mung:
+        # "mùng 2 Tết" là đúng một ngày, hẹp hơn cả dịp Tết: kiểm tra trước dịp lễ.
+        tap_mung = {d.isoformat() for d in mung}
+        return lambda m: m["ngay_khoi_hanh"][:10] in tap_mung
     dip = trich_dip_le(cau_hoi)
     if dip:
         return lambda m: tour_dung_ten_dip(m, dip) or tour_trung_ngay_dip(m, dip)
@@ -550,11 +669,41 @@ def trich_bo_loc_ngay(cau_hoi: str, hom_nay: date | None = None):
     if re.search(r"(?<!\w)(tuần sau|tuan sau|tuần tới|tuan toi)(?!\w)", c):
         thu_hai = hom_nay + timedelta(days=7 - hom_nay.weekday())
         return lambda m: thu_hai <= date.fromisoformat(m["ngay_khoi_hanh"]) <= thu_hai + timedelta(days=6)
+    cac_ngay = cac_ngay_cu_the(cau_hoi, hom_nay)
+    if cac_ngay:
+        tap_md = {(d.month, d.day) for d in cac_ngay}
+        return lambda m: md(m) in tap_md
     mm = _MAU_NGAY_CU_THE.search(c)
     if mm:
         ngay_, thang_ = int(mm.group(1)), int(mm.group(2))
         if 1 <= ngay_ <= 31 and 1 <= thang_ <= 12:
             return lambda m: md(m) == (thang_, ngay_)
+    return None
+
+
+def khoang_ngay_khach_hoi(cau_hoi: str, hom_nay: date | None = None) -> tuple[date, date] | None:
+    """Khoảng ngày khách muốn đi (ngày cụ thể, mùng Tết, dịp lễ, tháng) quy ra ngày thật sắp tới; để xếp tour theo ngày GẦN NHẤT
+    khi không có tour đúng ngày. None nếu câu không nêu thời gian."""
+    hom_nay = hom_nay or date.today()
+    ngay = cac_ngay_cu_the(cau_hoi, hom_nay)
+    if ngay:
+        return min(ngay), max(ngay)
+    dip = trich_dip_le(cau_hoi)
+    if dip:
+        cac = sorted(k for nam in (hom_nay.year, hom_nay.year + 1) for k in dip.cac_khoang(nam) if k[1] >= hom_nay)
+        if not cac:
+            return None
+        # Dịp gần nhất; dịp gộp ("Tết Tây lẫn Tết Ta") thì tới hết các khoảng trong vòng 3 tháng sau đó.
+        den = max(k[1] for k in cac if k[0] <= cac[0][0] + timedelta(days=90)) if " và " in dip.mo_ta else cac[0][1]
+        return cac[0][0], den
+    thang = trich_cac_thang_khoi_hanh(cau_hoi)
+    if thang:
+        def dau_thang(t: int) -> date:
+            return date(hom_nay.year + (t < hom_nay.month), t, 1)
+        tu = min(dau_thang(t) for t in thang)
+        cuoi = max(dau_thang(t) for t in thang)
+        den = (cuoi.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        return tu, den
     return None
 
 
@@ -709,13 +858,13 @@ def trich_nhieu_diem_den(cau_hoi: str) -> list[str]:
             da_them.add(diem_den)
 
     for diem_den in cac_diem_den:
-        vi_tri = cau_hoi_thuong.find(diem_den.lower())
+        vi_tri = alias_khop(diem_den.lower(), cau_hoi_thuong)
         if vi_tri != -1:
             _them(diem_den, vi_tri)
     for diem_den in cac_diem_den:
         if diem_den in da_them:
             continue
-        vi_tri = cau_hoi_khong_dau.find(bo_dau(diem_den.lower()))
+        vi_tri = alias_khop(bo_dau(diem_den.lower()), cau_hoi_khong_dau)  # ranh giới từ: "can thong tin" không phải Cần Thơ
         if vi_tri != -1:
             _them(diem_den, vi_tri)
     for alias in sorted(ALIAS_DIEM_DEN, key=len, reverse=True):
@@ -780,11 +929,13 @@ _VIET_TAT_RO = {
     "hlong": "Hạ Long", "halong": "Hạ Long", "hgiang": "Hà Giang", "mtay": "Miền Tây", "ptiet": "Phan Thiết", "qnhon": "Quy Nhơn",
     "vtau": "Vũng Tàu", "cdao": "Côn Đảo", "sgp": "Singapore", "cpc": "Campuchia", "hkong": "Hồng Kông", "msia": "Malaysia",
     "hnoi": "Hà Nội", "tnky": "Thổ Nhĩ Kỳ",
+    "sing": "Singapore", "singapor": "Singapore",  # tin Zalo thật 2026-12: "Trung Quốc và Sing ạ"
 }
 # Viết tắt 2-3 chữ dễ trùng câu thường ("hn" = hôm nay, "tl" = trả lời, "nt" = nhắn tin): chỉ đổi khi đứng ngay sau "tour", "đi", "du lịch"...
 _VIET_TAT_NGAN = {
     "tq": "Trung Quốc", "hq": "Hàn Quốc", "nb": "Nhật Bản", "jp": "Nhật Bản", "tl": "Thái Lan", "pq": "Phú Quốc", "dn": "Đà Nẵng",
     "đn": "Đà Nẵng", "đl": "Đà Lạt", "nt": "Nha Trang", "hn": "Hà Nội", "nz": "New Zealand",
+    "cam": "Campuchia",  # tin Facebook thật 2026-12: "tour Cam đi Bokor" bị trả "chưa có tour đi Cam"
 }
 _MAU_VIET_TAT_RO = re.compile(r"(?<!\w)(" + "|".join(sorted(map(re.escape, _VIET_TAT_RO), key=len, reverse=True)) + r")(?!\w)", re.IGNORECASE)
 _MAU_VIET_TAT_NGAN = re.compile(
@@ -799,7 +950,11 @@ def mo_rong_viet_tat(cau_hoi: str) -> str:
     if not cau_hoi:
         return cau_hoi
     cau = _MAU_VIET_TAT_RO.sub(lambda m: _VIET_TAT_RO[m.group(1).lower()], unicodedata.normalize("NFC", cau_hoi))
-    return _MAU_VIET_TAT_NGAN.sub(lambda m: f"{m.group(1)} {_VIET_TAT_NGAN[m.group(2).lower()]}", cau)
+    def doi(m: re.Match) -> str:
+        if m.group(2).lower() == "cam" and re.match(r"\s*(ranh|lâm|lam)\b", m.string[m.end():], re.IGNORECASE):
+            return m.group(0)  # "tour Cam Ranh", "đi Cam Lâm" là địa danh trong nước
+        return f"{m.group(1)} {_VIET_TAT_NGAN[m.group(2).lower()]}"
+    return _MAU_VIET_TAT_NGAN.sub(doi, cau)
 
 
 def trich_diem_den(cau_hoi: str) -> str | None:
@@ -820,14 +975,15 @@ def trich_diem_den(cau_hoi: str) -> str | None:
         key=len, reverse=True,
     )
     for diem_den in cac_diem_den:
-        if diem_den.lower() in cau_hoi_thuong:
+        if alias_khop(diem_den.lower(), cau_hoi_thuong) != -1:
             return diem_den
 
     # Không khớp có dấu -> thử so khớp KHÔNG DẤU (chính xác tuyệt đối, chỉ
     # khác cách gõ — ưu tiên trước fuzzy match vì đây không phải "gần đúng").
+    # Theo ranh giới từ: bug thật 2026-12-17 "Mình cần thông tin tour thái" bỏ dấu thành "can thong" chứa "can tho" -> Cần Thơ.
     cau_hoi_khong_dau = bo_dau(cau_hoi_thuong)
     for diem_den in cac_diem_den:
-        if bo_dau(diem_den.lower()) in cau_hoi_khong_dau:
+        if alias_khop(bo_dau(diem_den.lower()), cau_hoi_khong_dau) != -1:
             return diem_den
 
     # Không khớp trực tiếp -> thử bảng ALIAS_DIEM_DEN (rules.py) — dữ liệu
@@ -1331,6 +1487,12 @@ def _mo_ta_dip(cau_hoi: str) -> str:
     """Cụm chữ tả dịp khách nêu (trich_bo_loc_ngay chỉ trả hàm lọc) để câu trả lời nói đúng điều khách hỏi."""
     c = unicodedata.normalize("NFC", cau_hoi).lower()
     kd = bo_dau(c)
+    mung = [(int(m.group(1)), d) for m, d in zip(_MAU_MUNG_TET.finditer(kd), cac_ngay_mung_tet(cau_hoi))]
+    if mung:
+        return "vào " + " và ".join(f"Mùng {n} Tết ({d:%d/%m})" for n, d in mung)
+    ngay = cac_ngay_cu_the(cau_hoi)
+    if len(ngay) >= 2:
+        return "vào ngày " + " và ".join(f"{d:%d/%m}" for d in ngay)
     dip = trich_dip_le(cau_hoi)
     if dip:
         return dip.mo_ta
@@ -1365,11 +1527,13 @@ def _ten_noi_khach_hoi(cau_hoi: str, diem_den: str | None, tap: list[dict]) -> s
 
 def _tim_tour_gan_dung(
     tap_noi: list[dict], co_noi: bool, ten_noi: str, dieu_kien: list[tuple],
-    so_ngay: tuple[str, int] | None, gia_tran: int | None,
+    so_ngay: tuple[str, int] | None, gia_tran: int | None, khoang: tuple[date, date] | None = None,
 ) -> dict:
     """Không tour nào khớp ĐỦ điều kiện -> nới dần, đúng điểm đến (bug thật: "tour Trung Quốc 6 ngày cho Tết" nói không
     có, trong khi có tour Tết 5 ngày). `dieu_kien` xếp theo thứ tự ưu tiên nới; không nêu điểm đến thì phải giữ lại ít
-    nhất 1 điều kiện, kẻo gợi ý cả tour chẳng liên quan. Trả {} nếu không có gì gần đúng."""
+    nhất 1 điều kiện, kẻo gợi ý cả tour chẳng liên quan. Trả {} nếu không có gì gần đúng.
+    `khoang`: ngày khách muốn đi. Nới điều kiện ngày thì xếp lượt khởi hành GẦN ngày đó nhất trước (chủ dự án yêu cầu 2026-12-17:
+    "tour gần nhất khởi hành vào ngày …"), không phải lượt sớm nhất."""
     for so_bo in range(1, len(dieu_kien) + (1 if co_noi else 0)):
         for bo in combinations(range(len(dieu_kien)), so_bo):
             tap = tap_noi
@@ -1383,16 +1547,69 @@ def _tim_tour_gan_dung(
             # "Đà Lạt" nằm trong tỉnh Lâm Đồng (cùng tỉnh còn tour Đắk Nông): ưu tiên tour có đúng chữ khách gõ trong tên.
             khac_ten = lambda m: bool(ten_noi) and ten_noi.lower() not in m["ten"].lower()
             theo_ten: dict[str, dict] = {}
-            for m in sorted(trong_gia or tap, key=lambda m: (khac_ten(m), lech_ngay(m), m["ngay_khoi_hanh"])):
+            for m in sorted(trong_gia or tap, key=lambda m: (khac_ten(m), lech_ngay(m), cach_khoang(m, khoang), m["ngay_khoi_hanh"])):
                 theo_ten.setdefault(m["ten"], m)
+            tours = list(theo_ten.values())[:_SO_TOUR_GAN_DUNG]
+            if khoang:
+                tours.sort(key=lambda m: (cach_khoang(m, khoang), m["ngay_khoi_hanh"]))
             return {
                 "noi": ten_noi,
                 "yeu_cau": [mo_ta for mo_ta, _ in dieu_kien],
-                "tours": list(theo_ten.values())[:_SO_TOUR_GAN_DUNG],
+                # Điều kiện đã phải bỏ để tìm ra tour (câu trả lời nói "chưa có lịch ngày …, lịch gần nhất …").
+                "da_noi": [dieu_kien[i][0] for i in bo],
+                "tours": tours,
                 # Có mức giá mà không tour tương tự nào vừa: câu trả lời phải nói rõ, không im lặng đưa tour đắt hơn.
                 "vuot_gia": gia_tran if gia_tran is not None and not trong_gia else None,
             }
     return {}
+
+
+def cach_khoang(m: dict, khoang: tuple[date, date] | None) -> int:
+    """Số ngày từ ngày khởi hành tới khoảng khách muốn (0 nếu nằm trong khoảng). Lượt trước ngày khách muốn tính xa hơn 1 ngày
+    để hoà thì ưu tiên lượt sau."""
+    if not khoang:
+        return 0
+    d = date.fromisoformat(m["ngay_khoi_hanh"][:10])
+    if d < khoang[0]:
+        return (khoang[0] - d).days * 2 + 1
+    return max((d - khoang[1]).days, 0) * 2
+
+
+def noi_lech_quanh_dip(cau_hoi: str) -> bool:
+    """"sau Tết", "ra Tết", "trước Tết tầm 10 ngày": thời gian quanh một dịp chứ không phải đúng dịp đó."""
+    return re.search(r"\b(sau|truoc|ra|qua|het)\s+(dip\s+)?(tet|le|noel)\b", bo_dau(unicodedata.normalize("NFC", cau_hoi).lower())) is not None
+
+
+def bo_loc_thoi_gian(cau_hoi: str):
+    """Hàm lọc theo thời gian khách nêu (ngày, mùng Tết, dịp, tháng), None nếu câu không nêu thời gian."""
+    loc = trich_bo_loc_ngay(cau_hoi)
+    if loc:
+        return loc
+    thang = {f"{t:02d}" for t in trich_cac_thang_khoi_hanh(cau_hoi)}
+    return (lambda m: m["ngay_khoi_hanh"][5:7] in thang) if thang else None
+
+
+def mo_ta_thoi_gian(cau_hoi: str) -> str:
+    if trich_bo_loc_ngay(cau_hoi):
+        return _mo_ta_dip(cau_hoi)
+    thang = trich_cac_thang_khoi_hanh(cau_hoi)
+    return "vào tháng " + " và ".join(map(str, thang)) if thang else ""
+
+
+def tour_khac_cung_thoi_gian(bo_loc, bo_diem_den: str | None, so_tour: int = 3,
+                             khoang: tuple[date, date] | None = None, lech_toi_da: int = 3) -> list[dict]:
+    """Tour nơi khác khởi hành đúng thời gian khách hỏi, để gợi ý thêm khi nơi khách hỏi không có lịch ngày đó. Không có tour nào
+    đúng ngày mà khách nêu ngày cụ thể (`khoang`) thì lấy tour đi lệch tối đa `lech_toi_da` ngày."""
+    if not bo_loc:
+        return []
+    ung_vien = [m for m in tat_ca_luot_con_han() if not (bo_diem_den and m.get("diem_den") == bo_diem_den)]
+    tap = [m for m in ung_vien if bo_loc(m)]
+    if not tap and khoang and (khoang[1] - khoang[0]).days <= 7:
+        tap = [m for m in ung_vien if cach_khoang(m, khoang) <= lech_toi_da * 2 + 1]
+    theo_ten: dict[str, dict] = {}
+    for m in sorted(tap, key=lambda m: (cach_khoang(m, khoang), m["ngay_khoi_hanh"], m["gia"])):
+        theo_ten.setdefault(m["ten"], m)
+    return list(theo_ten.values())[:so_tour]
 
 
 def tim_tour_lien_quan(
@@ -1631,8 +1848,11 @@ def _tim_tour_chua_phan_nhom(
         tap = [m for m in tap if thuoc_the_loai(m, the_loai)]
     if loc_bien:
         tap = [m for m in tap if la_tour_bien(m)]
+    cac_thang = trich_cac_thang_khoi_hanh(cau_hoi) if thang_khoi_hanh else []
+    if thang_khoi_hanh and thang_khoi_hanh not in cac_thang:  # câu nối tiếp lấy tháng từ chỗ khác
+        cac_thang = [thang_khoi_hanh]
     if thang_khoi_hanh:
-        tap = loc_theo_thang(tap, thang_khoi_hanh)
+        tap = loc_theo_thang(tap, cac_thang)
     if dieu_kien_so_ngay:
         tap = loc_theo_so_ngay(tap, *dieu_kien_so_ngay)
     if bo_loc_ngay:
@@ -1650,14 +1870,19 @@ def _tim_tour_chua_phan_nhom(
             if loc_bien:
                 dieu_kien.append(("đi biển", lambda t: [m for m in t if la_tour_bien(m)]))
             if thang_khoi_hanh:
-                dieu_kien.append((f"vào tháng {thang_khoi_hanh}", lambda t: loc_theo_thang(t, thang_khoi_hanh)))
+                mo_ta_thang = "vào tháng " + " và ".join(map(str, cac_thang))
+                dieu_kien.append((mo_ta_thang, lambda t: loc_theo_thang(t, cac_thang)))
             if bo_loc_ngay:
                 dieu_kien.append((_mo_ta_dip(cau_hoi), lambda t: [m for m in t if bo_loc_ngay(m)]))
             gia_tran = ngan_sach if ngan_sach is not None and not (hoi_muc_san_ngan_sach(cau_hoi) or muon_lam_san) else None
             goi_y_gan_dung.update(_tim_tour_gan_dung(
                 tap_noi, bool(diem_den or loc_ten or bi_loai), _ten_noi_khach_hoi(cau_hoi, diem_den, tap_noi),
-                dieu_kien, dieu_kien_so_ngay, gia_tran,
+                dieu_kien, dieu_kien_so_ngay, gia_tran, khoang_ngay_khach_hoi(cau_hoi),
             ))
+            if goi_y_gan_dung and diem_den and (bo_loc_ngay or thang_khoi_hanh):
+                # Nơi khách hỏi không có lịch đúng thời gian đó: gợi ý thêm tour nơi khác đi đúng thời gian ấy.
+                loc_thoi_gian = bo_loc_ngay or (lambda m: m["ngay_khoi_hanh"][5:7] in {f"{t:02d}" for t in cac_thang})
+                goi_y_gan_dung["cung_thoi_gian"] = tour_khac_cung_thoi_gian(loc_thoi_gian, diem_den, khoang=khoang_ngay_khach_hoi(cau_hoi))
         return []
     khong_cat_top_k = False
 

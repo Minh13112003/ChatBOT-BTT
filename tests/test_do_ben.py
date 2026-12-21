@@ -216,6 +216,17 @@ class B_GoTrenIphoneNFD(Nen):
                 res = self.gui(nfd(cau))
                 self.assertNotEqual(res["reply"], main.TRA_LOI_KHI_BI_CHAN)
 
+    def test_ngu_khong_dau_trong_cau_go_khong_dau(self):
+        # Tin thật 2026-12: gõ không dấu, lỡ 1 chữ có dấu ("măt"); "ngu dem" là ngủ đêm.
+        self.assertFalse(co_noi_dung_nhay_cam("Truoc măt 30/12 bay qua Siem Riep check in, ngu dem. 31/12 tham quan Siem Riep"))
+        # Gõ lẫn có dấu và không dấu: "ngu dem" vẫn là ngủ đêm.
+        self.assertFalse(co_noi_dung_nhay_cam("Truoc măt 30/12 bay qua Siem Riep check in, ngu dem. 31/12 tham quan Siem Riep- chiều đưa về cảng Shihanouckville lên tàu về VN\n3 người"))
+        for cau in ["cho hỏi tour\nnhân viên ngu thế", "bên này tư vấn ngu qua"]:
+            self.assertTrue(co_noi_dung_nhay_cam(cau), cau)
+        for cau in ["mày ngu quá", "nhân viên ngu thế", "ngu"]:
+            with self.subTest(cau=cau):
+                self.assertTrue(co_noi_dung_nhay_cam(cau), cau)
+
     def test_tu_tuc_go_nfd_van_bi_chan(self):
         for cau in ["tour như lồn", "đéo thích", "con cặc"]:
             with self.subTest(cau=cau):

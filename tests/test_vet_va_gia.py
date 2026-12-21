@@ -36,6 +36,12 @@ class LocGiaBia(unittest.TestCase):
             with self.subTest(cau=cau):
                 self.assertEqual(self.loc(cau), (cau, []))
 
+    def test_gia_tieng_anh_giu_gia_that_va_bo_gia_bia(self):
+        reply, bia = self.loc("This tour costs VND 18,000,000. The price is 15.99 million VND. Another tour is 22,490,000 VND.")
+        self.assertEqual(bia, [18_000_000])
+        self.assertEqual(reply, "The price is 15.99 million VND. Another tour is 22,490,000 VND.")
+        self.assertEqual(self.loc("There are no tours under 10 million VND.")[1], [])
+
     def test_bo_cau_co_gia_bia_giu_cau_khac(self):
         reply, bia = self.loc("Mình có 2 tour Nga.\n- Tour A: 19 triệu\n- Tour B: 22,49 triệu\nBạn xem thẻ nhé!")
         self.assertEqual(bia, [19_000_000])

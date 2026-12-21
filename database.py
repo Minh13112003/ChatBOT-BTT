@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+from ngon_ngu import tr
 from contextlib import contextmanager
 from config import DATABASE_PATH
 
@@ -165,14 +166,14 @@ def kiem_tra_rate_limit(
                 (tin_nhan_gan_nhat,),
             ).fetchone()[0]
             if khoang_cach < giay_toi_thieu_giua_2_cau:
-                return f"Bạn thao tác hơi nhanh, đợi {giay_toi_thieu_giua_2_cau} giây giữa 2 câu hỏi nhé."
+                return tr(f"Bạn thao tác hơi nhanh, đợi {giay_toi_thieu_giua_2_cau} giây giữa 2 câu hỏi nhé.", f"Please wait {giay_toi_thieu_giua_2_cau} seconds between messages.")
 
     if so_phut >= gioi_han_phut:
-        return "Bạn đã hỏi hơi nhiều trong 1 phút, đợi chút rồi hỏi tiếp nhé."
+        return tr("Bạn đã hỏi hơi nhiều trong 1 phút, đợi chút rồi hỏi tiếp nhé.", "You have sent too many messages in one minute. Please wait and try again.")
     if so_gio >= gioi_han_gio:
-        return "Bạn đã đạt giới hạn số câu hỏi trong 1 giờ, đợi chút rồi hỏi tiếp nhé."
+        return tr("Bạn đã đạt giới hạn số câu hỏi trong 1 giờ, đợi chút rồi hỏi tiếp nhé.", "You have reached the hourly message limit. Please wait and try again.")
     if so_ngay >= gioi_han_ngay:
-        return "Bạn đã đạt giới hạn số câu hỏi trong hôm nay, hẹn gặp lại bạn vào ngày mai nhé."
+        return tr("Bạn đã đạt giới hạn số câu hỏi trong hôm nay, hẹn gặp lại bạn vào ngày mai nhé.", "You have reached today’s message limit. Please come back tomorrow.")
     return None
 
 

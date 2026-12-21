@@ -6,6 +6,7 @@ import openai
 from openai import OpenAI
 from config import GEMINI_API_KEY, GEMINI_MODEL, GEMINI_BASE_URL
 from rules import LUAT_CO_DINH
+from ngon_ngu import tr
 
 # Model dự phòng khi model chính quá tải (503/429) hoặc treo. Đã gọi thử endpoint OpenAI-compatible: nhận được.
 GEMINI_MODEL_DU_PHONG = "gemini-3-flash-preview"
@@ -54,6 +55,10 @@ def loc_dau_ra(text: str | None) -> str:
     # Chỗ giữ chỗ AI tự chèn cho thẻ tour (bug thật: "[Chèn thẻ tour tại đây]" hiện nguyên trong khung chat)
     text = re.sub(r"\[[^\[\]\n]{0,60}(?:thẻ tour|the tour|chèn|tour card)[^\[\]\n]{0,60}\]", "", text, flags=re.IGNORECASE)
     text = re.sub(r"</?[A-Za-z][^<>]*>", "", text)
+    # AI chép lại danh sách tour JSON trong prompt (bug thật 2026-12: khách nhận nguyên '[ { "tour_key": ...').
+    # Cắt từ dòng mở JSON có khoá của dữ liệu tour tới hết câu trả lời.
+    text = re.sub(r"(?m)^[ \t]*```[a-z]*[ \t]*$", "", text)
+    text = re.sub(r'(?m)^[ \t]*[\[{][ \t]*\n(?=[ \t]*[\[{]?[ \t]*\n?[ \t]*"(?:tour_key|id|ten|gia)"\s*:).*', "", text, flags=re.DOTALL)
     text = text.replace("**", "").replace("`", "")
     text = re.sub(r"(?m)^[ \t]*#{1,6}[ \t]*", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
@@ -125,7 +130,7 @@ def hoi_gemini(cau_hoi: str, tours: list[dict], lich_su: list[dict], tin_nhan_vi
             noi_dung = _cat_ve_cau_tron_ven(noi_dung) or ("" if ly_do_dung == "length" else noi_dung)
 
     if not noi_dung:
-        noi_dung = "Mình tìm được vài tour phù hợp, bạn xem chi tiết bên dưới nhé:"
+        noi_dung = tr("Mình tìm được vài tour phù hợp, bạn xem chi tiết bên dưới nhé:", "I found some suitable tours. Please see the details below:")
     return noi_dung
 
 

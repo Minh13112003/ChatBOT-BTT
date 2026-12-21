@@ -1,6 +1,7 @@
 """Khách đang đặt dở tour X mà hỏi sang tour Y (yêu cầu chủ dự án 2026-11-23): trả lời tour Y kèm câu hỏi 3 hướng,
 thay vì chỉ nhắc "bạn đang đặt dở".  Tiếp tục tư vấn tour mới / Tiếp tục đặt tour X / Huỷ đặt tour X."""
 import unittest
+from unittest import mock
 
 from tests.helpers import THE_DALAT, THE_NGA, NenTest
 
@@ -27,6 +28,29 @@ class HoiTourKhacGiuaChung(NenTest):
         self.assertEqual([t["tour_key"] for t in res["tours"]], ["k-dalat"])
         # Đơn đang dở vẫn còn nguyên, chưa bị đổi sang tour mới.
         self.assertEqual(self.trang_thai()["tour"]["key"], "k-nga")
+
+    def test_dang_sua_don_hoi_tour_trieu_tien_go_sai(self):
+        self.toi_buoc_xac_nhan()
+        self.bam("xn:khong")
+        with mock.patch("main.trich_diem_den", return_value=None), \
+             mock.patch("main.dia_danh_khong_co_tour", return_value="Triều Tiên"):
+            res = self.gui("có tour đi triều tiên kpo")
+        self.assertIn("Triều Tiên", res["reply"])
+        self.assertNotIn("đổi phần nào", res["reply"])
+        self.assertEqual(self.ids(res), ["dd:tu_van", "dd:tiep", "huy"])
+        self.assertEqual(self.trang_thai()["step"], "khong_dong_y")
+        self.assertFalse(self.tao_booking.called)
+
+    def test_dang_sua_don_hoi_tour_khac_khong_dau_hoi(self):
+        self.toi_buoc_xac_nhan()
+        self.bam("xn:khong")
+        self.tours_chat = [dict(THE_DALAT)]
+        res = self.gui("có tour đi Đà Lạt tháng 3 cho 2 người")
+        self.assertEqual(self.ids(res), ["dd:tu_van", "dd:tiep", "huy"])
+        self.assertEqual([t["tour_key"] for t in res["tours"]], ["k-dalat"])
+        self.assertEqual(self.trang_thai()["step"], "khong_dong_y")
+        self.assertEqual(self.trang_thai()["tour"]["key"], "k-nga")
+        self.assertFalse(self.tao_booking.called)
 
     def test_hoi_ve_chinh_tour_dang_dat_chi_nhac_binh_thuong(self):
         self.toi_buoc_chon_ngay_nga()

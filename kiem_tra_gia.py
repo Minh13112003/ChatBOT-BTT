@@ -12,15 +12,16 @@ _SO_KHACH_TOI_DA = 20
 _MAU_TIEN = re.compile(
     # 15.990.000đ, 15,990,000 VNĐ, 15990000 đồng
     r"(?P<dong>\d{1,3}(?:[.,]\d{3})+|\d{5,})\s*(?:đ|vnđ|vnd|đồng)(?!\w)"
-    # 15.990.000 (không ghi đơn vị, đủ 2 nhóm nghìn trở lên)
-    r"|(?<![\d.,])(?P<dong_tran>\d{1,3}(?:\.\d{3}){2,})(?![\d.,]\d)"
+    # VND 15,990,000 hoặc số tiền đầy đủ không ghi đơn vị.
+    r"|\bvnd\s*(?P<dong_truoc>\d{1,3}(?:[.,]\d{3})+|\d{5,})(?![\d.,]\d)"
+    r"|(?<![\d.,])(?P<dong_tran>\d{1,3}(?:[.,]\d{3}){2,})(?![\d.,]\d)"
     # 15,99 triệu, 16tr, 15tr9, 15 triệu 990 nghìn
-    r"|(?P<trieu>\d+(?:[.,]\d{1,3})?)\s*(?:triệu|trieu|tr|củ)(?:(?P<le_dinh>\d{1,3})(?!\d)|\s+(?P<le_nghin>\d{1,3})\s*(?:nghìn|ngàn|k)(?!\w))?(?!\w)"
+    r"|(?P<trieu>\d+(?:[.,]\d{1,3})?)\s*(?:triệu|trieu|tr|củ|million)(?:(?P<le_dinh>\d{1,3})(?!\d)|\s+(?P<le_nghin>\d{1,3})\s*(?:nghìn|ngàn|k)(?!\w))?(?!\w)"
     # 500k, 500 nghìn
-    r"|(?P<nghin>\d{1,3})\s*(?:nghìn|ngàn|k)(?!\w)",
+    r"|(?P<nghin>\d{1,3})\s*(?:nghìn|ngàn|k|thousand)(?!\w)",
     re.IGNORECASE,
 )
-_MAU_SO_SANH = re.compile(r"(?:dưới|trên|hơn|chưa tới|chưa đến|không quá|tối đa|ngân sách|vượt)\s*(?:mức\s*)?$", re.IGNORECASE)
+_MAU_SO_SANH = re.compile(r"(?:dưới|trên|hơn|chưa tới|chưa đến|không quá|tối đa|ngân sách|vượt|under|below|over|above|up to|budget)\s*(?:mức\s*)?$", re.IGNORECASE)
 _TRIEU = 1_000_000
 
 
@@ -34,8 +35,8 @@ def trich_so_tien(text: str) -> list[tuple[int, int, int, int]]:
     text = unicodedata.normalize("NFC", text or "")
     kq = []
     for m in _MAU_TIEN.finditer(text):
-        if m.group("dong") or m.group("dong_tran"):
-            gia_tri, sai_so = int(re.sub(r"[.,]", "", m.group("dong") or m.group("dong_tran"))), 0
+        if m.group("dong") or m.group("dong_truoc") or m.group("dong_tran"):
+            gia_tri, sai_so = int(re.sub(r"[.,]", "", m.group("dong") or m.group("dong_truoc") or m.group("dong_tran"))), 0
         elif m.group("trieu"):
             phan = m.group("trieu")
             so_le = len(re.split(r"[.,]", phan)[1]) if re.search(r"[.,]", phan) else 0

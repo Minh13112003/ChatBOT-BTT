@@ -39,6 +39,8 @@ from llm_gemini import hoi_gemini, lay_token_cau_vua_hoi, tom_tat_hoi_thoai
 import chinh_sach_tour
 import ngoai_pham_vi
 import dat_tour
+import ngon_ngu
+from ngon_ngu import tr
 from database import (
     khoi_tao_database,
     lay_khach_web,
@@ -65,7 +67,7 @@ def che_giay_to(text: str) -> str:
 
 
 def _tien_dong(v) -> str:
-    return f"{int(round(float(v))):,}".replace(",", ".") + " đ"
+    return tr(f"{int(round(float(v))):,}".replace(",", ".") + " đ", f"{int(round(float(v))):,} VND")
 
 
 def _muc_gia(v: int) -> str:
@@ -85,6 +87,10 @@ def tra_loi_khong_co_trong_tam_gia(goi_y: dict, cau_hoi: str) -> str:
         # "Đà Lạt" nằm trong tỉnh Lâm Đồng (cùng tỉnh còn tour Đắk Nông): ưu tiên tour có đúng chữ khách gõ trong tên.
         goi_y["tours"].sort(key=lambda m: ten_noi.lower() not in str(m.get("ten", "")).lower())
     t = goi_y["tours"][0]
+    if ngon_ngu.en():
+        return (f"BenThanh Tourist currently has no tours{' to ' + ngon_ngu.ten_diem_den_en(noi) if noi else ''} below {_tien_dong(goi_y['ngan_sach'])}. "
+                f"The closest option to your budget is “{t['ten']}” at {_tien_dong(t['gia'])}. "
+                "Please see the tour cards below, or tell me your preferred budget.")
     cau = (
         f"Hiện BenThanh Tourist chưa có tour{noi} nào dưới {_muc_gia(goi_y['ngan_sach'])}. "
         f"Tour gần mức giá bạn đưa ra nhất là “{t['ten']}” giá {_tien_dong(t['gia'])}"
@@ -94,8 +100,82 @@ def tra_loi_khong_co_trong_tam_gia(goi_y: dict, cau_hoi: str) -> str:
     return cau + ". Bạn tham khảo ở thẻ tour bên dưới nhé, hoặc cho mình biết mức giá khác để mình tìm thêm."
 
 
-def tra_loi_gan_dung(goi_y: dict) -> str:
+_MAU_CAU_XIN_SO = re.compile(r"để lại số|cho em xin số|cho mình xin số|(?:nhận được|ghi nhận)(?: thông tin)? số", re.IGNORECASE)
+
+
+def bo_cau_xin_so(reply: str | None) -> str | None:
+    """Khách vừa gửi số điện thoại: bỏ câu AI xin số / nhắc đã nhận số (câu báo nhân viên ở cuối đã nói). Bug thật (tin Zalo
+    2026-12): khách gửi số xin lịch trình, AI vẫn "Anh/Chị vui lòng để lại số điện thoại". Bỏ hết thì trả None để dùng câu dự phòng."""
+    if not reply:
+        return reply
+    doan_moi = []
+    for doan in reply.split("\n"):
+        cau = re.split(r"(?<=[.!?])\s+", doan)
+        giu = [c for c in cau if not _MAU_CAU_XIN_SO.search(c)]
+        if giu or not doan.strip():
+            doan_moi.append(" ".join(giu))
+    ra = re.sub(r"\n{3,}", "\n\n", "\n".join(doan_moi)).strip()
+    return ra or None
+
+
+def _ngay_vn(t: dict, nam: bool = True) -> str:
+    d = str(t["ngay_khoi_hanh"])[:10]
+    return f"{d[8:10]}/{d[5:7]}/{d[:4]}" if nam else f"{d[8:10]}/{d[5:7]}"
+
+
+def _ten_ngan(t: dict) -> str:
+    return str(t.get("diem_den") or t.get("ten") or "").strip()
+
+
+def _ke_tour_cung_thoi_gian(tours: list[dict], mang_xa_hoi: bool) -> str:
+    if ngon_ngu.en():
+        return "\n".join(f"- “{t['ten']}” (departure {_ngay_vn(t)}, price {_tien_dong(t['gia'])})" for t in tours)
+    if mang_xa_hoi:
+        return ", ".join(f"{_ten_ngan(t)} ({_ngay_vn(t, False)}, khoảng {_muc_gia(int(t['gia']))})" for t in tours)
+    return "\n".join(f"- “{t['ten']}” (khởi hành {_ngay_vn(t)}, giá {_tien_dong(t['gia'])})" for t in tours)
+
+
+def tra_loi_ngay_gan_nhat(goi_y: dict, thoi_gian: str, mang_xa_hoi: bool = False) -> str:
+    """Câu VIẾT SẴN khi nơi khách hỏi không có lịch đúng ngày / tháng / dịp (chủ dự án yêu cầu 2026-12-17): nêu lịch GẦN NHẤT của
+    đúng nơi đó kèm giá, và tour nơi khác đi đúng thời gian khách muốn, rồi hỏi khách cân nhắc."""
+    t = goi_y["tours"][0]
+    khac = [x for x in goi_y["tours"][1:] if x["ngay_khoi_hanh"][:10] != t["ngay_khoi_hanh"][:10]]
+    cung = goi_y.get("cung_thoi_gian") or []
+    noi = goi_y.get("noi") or ""
+    if ngon_ngu.en():
+        cau = f"There are currently no departures matching your requested dates for {ngon_ngu.ten_diem_den_en(noi) if noi else 'your tour'}. "
+        cau += f"The closest departure is {_ngay_vn(t)}: “{t['ten']}”, {_tien_dong(t['gia'])} per guest."
+        if khac:
+            cau += " Other departure dates: " + ", ".join(_ngay_vn(x, False) for x in khac) + "."
+        if cung:
+            cau += "\n\nOther destinations available around your requested dates:\n" + _ke_tour_cung_thoi_gian(cung, False)
+        return cau + "\n\nPlease see the tour cards below."
+    if mang_xa_hoi:
+        cau = (f"Dạ tour {noi} bên em chưa có lịch khởi hành {thoi_gian} ạ. " if noi else f"Dạ bên em chưa có tour phù hợp {thoi_gian} ạ. ")
+        cau += f"Lịch gần nhất là ngày {_ngay_vn(t)}, giá khoảng {_muc_gia(int(t['gia']))}/khách"
+        if khac:
+            cau += ", sau đó có ngày " + ", ".join(_ngay_vn(x, False) for x in khac)
+        cau += ". "
+        if cung:
+            cau += f"Còn nếu Anh/Chị muốn đi vào khoảng thời gian đó thì bên em có tour {_ke_tour_cung_thoi_gian(cung, True)}. "
+            return cau + f"Anh/Chị cân nhắc đi ngày {_ngay_vn(t, False)} hay chọn tour khác giúp em nhé. Nhà mình dự kiến đi mấy người ạ?"
+        return cau + f"Anh/Chị đi ngày {_ngay_vn(t, False)} được không ạ? Nhà mình dự kiến đi mấy người ạ?"
+    cau = (f"Hiện tour {noi} chưa có lịch khởi hành {thoi_gian}. " if noi else f"Hiện chưa có tour phù hợp {thoi_gian}. ")
+    cau += f"Lịch gần nhất là ngày {_ngay_vn(t)}: “{t['ten']}”, giá {_tien_dong(t['gia'])}/khách."
+    if khac:
+        cau += " Ngoài ra còn lịch ngày " + ", ".join(_ngay_vn(x, False) for x in khac) + "."
+    if cung:
+        cau += f"\n\nNếu bạn muốn đi vào khoảng thời gian đó, bên mình có tour khác:\n{_ke_tour_cung_thoi_gian(cung, False)}"
+        return cau + f"\n\nBạn cân nhắc đi ngày {_ngay_vn(t, False)} hoặc chọn tour khác cùng thời gian nhé. Chi tiết ở thẻ tour bên dưới."
+    return cau + f"\n\nBạn cân nhắc đi ngày {_ngay_vn(t, False)} nhé, chi tiết ở thẻ tour bên dưới."
+
+
+def tra_loi_gan_dung(goi_y: dict, mang_xa_hoi: bool = False) -> str:
     """Câu VIẾT SẴN (không qua AI, số liệu luôn đúng): nói rõ không có tour đúng yêu cầu, giới thiệu tour tương tự."""
+    # Chỉ phải bỏ điều kiện THỜI GIAN (ngày / tháng / dịp) và không vượt giá: nêu lịch gần nhất + tour khác cùng thời gian.
+    thoi_gian = [d for d in goi_y.get("da_noi", []) if d.startswith("vào ")]
+    if thoi_gian and len(thoi_gian) == len(goi_y.get("da_noi", [])) and goi_y.get("tours") and not goi_y.get("vuot_gia"):
+        return tra_loi_ngay_gan_nhat(goi_y, thoi_gian[0], mang_xa_hoi)
     noi = f" {goi_y['noi']}" if goi_y.get("noi") else ""
     # Đọc tự nhiên: "tour Trung Quốc nào vào dịp Tết kéo dài 6 ngày" (thời lượng đứng cuối).
     yeu_cau = " ".join(reversed(goi_y["yeu_cau"]))
@@ -120,10 +200,30 @@ def tra_loi_gan_dung(goi_y: dict) -> str:
     return cau + "\n\nBạn xem chi tiết ở thẻ tour bên dưới nhé."
 
 
-def tra_loi_noi_khong_co_tour(noi: str) -> str:
-    return (
-        f"Hiện BenThanh Tourist chưa có tour đi {noi}. Bạn có thể tham khảo các điểm đến khác đang mở bán "
-        "(ví dụ Nhật Bản, Hàn Quốc, Châu Âu, Đà Lạt, Phú Quốc), hoặc nhắn “gặp nhân viên” để được tư vấn tour theo yêu cầu nhé."
+def tra_loi_noi_khong_co_tour(noi: str, mang_xa_hoi: bool = False, cung_thoi_gian: list[dict] | None = None,
+                              thoi_gian: str = "") -> str:
+    """cung_thoi_gian: tour nơi khác đi đúng ngày / dịp khách nêu ("Xẻo Quýt ngày 1/1" -> tour khác khởi hành 1/1)."""
+    if ngon_ngu.en():
+        cau = f"BenThanh Tourist currently has no tours to {ngon_ngu.ten_diem_den_en(noi)}."
+        if cung_thoi_gian:
+            cau += " Here are other tours available around your requested dates:\n" + _ke_tour_cung_thoi_gian(cung_thoi_gian, False)
+        return cau + " You can explore other destinations or ask to speak to our staff for a tailored tour."
+    if mang_xa_hoi:
+        # Zalo / Facebook: khách đang nhắn thẳng với công ty, không bảo nhắn "gặp nhân viên" (chấm 206 câu sale 2026-12-17).
+        cau = f"Dạ hiện bên em chưa có tour đi {noi} ạ. "
+        if cung_thoi_gian:
+            mo_dau = thoi_gian.removeprefix("vào ") or "cùng thời gian đó"
+            cau += f"{mo_dau[:1].upper() + mo_dau[1:]} bên em có tour {_ke_tour_cung_thoi_gian(cung_thoi_gian, True)}, Anh/Chị tham khảo thử nhé. "
+        return cau + "Anh/Chị muốn đi điểm đến nào khác không ạ, hoặc để lại số điện thoại để nhân viên tư vấn tour theo yêu cầu cho mình ạ?"
+    cau = f"Hiện BenThanh Tourist chưa có tour đi {noi}."
+    if cung_thoi_gian:
+        cau += f" Nếu bạn muốn đi {thoi_gian.removeprefix('vào ') or 'đúng thời gian đó'}, bên mình có tour:\n" \
+               f"{_ke_tour_cung_thoi_gian(cung_thoi_gian, False)}\n\nBạn cũng có thể"
+    else:
+        cau += " Bạn có thể"
+    return cau + (
+        " tham khảo các điểm đến khác đang mở bán (ví dụ Nhật Bản, Hàn Quốc, Châu Âu, Đà Lạt, Phú Quốc), hoặc nhắn “gặp nhân viên” để được "
+        "tư vấn tour theo yêu cầu nhé."
     )
 
 
@@ -172,7 +272,7 @@ def chuan_hoa_the_tour(tour: dict | None) -> dict:
 
 
 def nhac_xem_tiep(con_lai: list[dict]) -> str:
-    return f'Còn {len(con_lai)} tour nữa, bạn gõ "tiếp tục" hoặc "còn tour nào không" để xem tiếp nhé.'
+    return tr(f'Còn {len(con_lai)} tour nữa, bạn gõ "tiếp tục" hoặc "còn tour nào không" để xem tiếp nhé.', f'There are {len(con_lai)} more tours. Type "show more tours" to see them.')
 
 
 # [GEMINI] T-003: Cache token trong bộ nhớ 5 phút (dict tối đa 1000 items)
@@ -342,6 +442,14 @@ TRA_LOI_NHAN_VIEN_SOM = {
 }
 # Lý do gửi câu riêng cho trang quản trị thay câu "Mình đã báo nhân viên..." mặc định.
 CAU_BAO_RIENG = ("TU_VAN",)
+TRA_LOI_NHAN_VIEN_EN = {
+    "SDT": "I have forwarded your phone number to our staff. BenThanh Tourist will contact you soon.",
+    "DOANH_NGHIEP": "Our staff will contact you to provide a suitable group quote. Domestic groups: 0971 963 676. International groups: 0919 696 894.",
+    "VE_RIENG": "For standalone flights, contact 0823 260 110. I have forwarded your request to our staff for help with flights and hotels.",
+    "DAT_TOUR": "I have notified our staff. They will contact you here to check availability and confirm your tour.",
+    "NGAY_SAT": "Our staff need to check availability for an imminent departure. They will contact you soon.",
+    "TU_VAN": "I will ask our staff to assist you with this request. Feel free to ask other questions while you wait.",
+}
 # Zalo, Facebook (chốt 19/11/2026): bot vẫn tư vấn, gọi khách theo tên trên kênh đó, nhưng KHÔNG chạy luồng đặt tour (luồng đặt cần tài khoản
 # app); khách muốn đặt / chốt thì báo nhân viên để sale chủ động nhắn. Bug thật: luồng đặt nuốt số điện thoại, chọn sai ngày.
 KENH_MANG_XA_HOI = ("ZALO", "FACEBOOK")
@@ -353,7 +461,17 @@ def ghi_chu_kenh(kenh: str, khach: dict | None) -> str | None:
     ten_kenh = "Zalo" if kenh == "ZALO" else "Facebook"
     dong = [
         f"Khách đang nhắn qua {ten_kenh}. Khách KHÔNG đặt tour được trong khung chat này: đừng hướng dẫn đặt trên app hay bấm nút đặt tour. "
-        "Khi khách nói muốn đặt, hệ thống tự báo nhân viên; còn lại bạn ĐỪNG hứa nhân viên sẽ nhắn, gọi hay liên hệ, vì chưa ai được báo."
+        "Khi khách nói muốn đặt, hệ thống tự báo nhân viên; còn lại bạn ĐỪNG hứa nhân viên sẽ nhắn, gọi hay liên hệ, vì chưa ai được báo.",
+        # Cách nhắn học từ tin sale thật trên Zalo/Facebook (chấm 206 câu ngày 2026-12-17).
+        "Cách nhắn trên kênh này (thay cho quy tắc xưng hô, độ dài và CÂU MỜI LIÊN HỆ ở trên): nhắn như nhân viên tư vấn đang chat, "
+        "xưng \"em\", gọi khách là \"Anh/Chị\", mở đầu bằng \"Dạ\". Tối đa khoảng 350 ký tự, 1-3 câu, không liệt kê lại giá và lịch trình "
+        "từng tour vì thẻ tour bên dưới đã có. Trả lời thẳng điều khách hỏi trước. Khách hỏi ngày không có tour thì nêu ngày gần nhất "
+        "còn trong danh sách của đúng điểm đến đó kèm giá khoảng bao nhiêu, nếu danh sách có tour nơi khác đi đúng ngày khách hỏi thì nêu "
+        "thêm, rồi hỏi khách cân nhắc ngày đó hay tour khác. Trước khi nói \"không có lịch\" ngày / tháng nào, đọc kỹ ngày khởi hành "
+        "trong danh sách tour; có thì phải nêu. Khách chưa nói số người hoặc ngày đi thì kết "
+        "bằng ĐÚNG 1 câu hỏi để tư vấn tiếp (VD \"Nhà mình dự kiến đi mấy người ạ?\"). Không bảo khách gọi Hotline hay nhắn "
+        "\"Gặp nhân viên\" (khách đang nhắn thẳng với công ty): mục không có trong dữ liệu thì nói \"Dạ phần <mục khách hỏi> "
+        "Anh/Chị để lại số điện thoại giúp em, nhân viên phụ trách sẽ gọi tư vấn kỹ cho mình ạ.\"",
     ]
     ten = ((khach or {}).get("name") or "").strip()
     if ten:
@@ -374,6 +492,7 @@ class ChatAction(BaseModel):
     """Nút bấm trong khung chat (luồng đặt tour, xem dat_tour.py). `values` dùng cho nút chọn nhiều (người đi cùng)."""
     id: str
     values: list[str] | None = None
+    note: str | None = Field(default=None, max_length=300)
     label: str | None = Field(default=None, max_length=500)  # Chữ trên nút khách bấm, để nhân viên đọc được trong lịch sử.
 
 
@@ -801,7 +920,24 @@ def _ghi_vet_an_toan(*args) -> None:
         pass  # ghi vết hỏng không được làm hỏng câu trả lời
 
 
-def _xu_ly_chat(
+def _xu_ly_chat(req: ChatRequest, nen: BackgroundTasks, user_id: str, token: str,
+                 kenh: str, ma_ngoai: str, khach: dict | None, ma_tin_khach: str | None = None):
+    ngon = ngon_ngu.nhan_dien(req.message) if not req.action else None
+    if not ngon:
+        lich = lay_lich_su(f"{user_id}:{req.conversation_id}", MAX_HISTORY_TURNS)
+        ngon = next((n for m in reversed(lich) if m["role"] == "user"
+                     and (n := ngon_ngu.nhan_dien(m["content"]))), "vi")
+    moc = ngon_ngu.NGON_NGU.set(ngon)
+    try:
+        kq = _xu_ly_chat_noi_bo(req, nen, user_id, token, kenh, ma_ngoai, khach, ma_tin_khach)
+        if isinstance(kq, dict) and ngon == "en":
+            kq["language"] = "en"
+        return kq
+    finally:
+        ngon_ngu.NGON_NGU.reset(moc)
+
+
+def _xu_ly_chat_noi_bo(
     req: ChatRequest,
     nen: BackgroundTasks,
     user_id: str,
@@ -822,13 +958,16 @@ def _xu_ly_chat(
     # Bàn phím tiếng Việt trên iPhone/macOS có thể gửi chữ dạng tổ hợp (NFD: chữ + dấu rời) -> đưa về dạng dựng sẵn (NFC)
     # để đếm độ dài, kiểm duyệt, so từ khoá đều thấy đúng chữ khách gõ.
     req.message = che_giay_to(unicodedata.normalize("NFC", req.message))
+    tin_khach_goc = req.message
+    if req.action and req.action.note:
+        req.action.note = che_giay_to(unicodedata.normalize("NFC", req.action.note)).strip()
 
     # Tin rỗng / quá dài: trả lời ngay, không tính vào giới hạn, không gọi AI.
     if not req.action:
         if not req.message.strip():
-            return {"reply": "Bạn muốn hỏi gì về tour ạ? Bạn gõ câu hỏi giúp mình nhé.", "tours": [], "goi_y": []}
+            return {"reply": tr("Bạn muốn hỏi gì về tour ạ? Bạn gõ câu hỏi giúp mình nhé.", "What would you like to know about our tours? Please type your question."), "tours": [], "goi_y": []}
         if len(req.message) > DO_DAI_TIN_NHAN_TOI_DA:
-            return {"reply": f"Câu hỏi hơi dài (tối đa {DO_DAI_TIN_NHAN_TOI_DA} ký tự). Bạn tóm gọn lại giúp mình nhé.", "tours": [], "goi_y": []}
+            return {"reply": tr(f"Câu hỏi hơi dài (tối đa {DO_DAI_TIN_NHAN_TOI_DA} ký tự). Bạn tóm gọn lại giúp mình nhé.", f"Your message is too long (maximum {DO_DAI_TIN_NHAN_TOI_DA} characters). Please shorten it."), "tours": [], "goi_y": []}
 
     # Rate limit tính theo user_id (không theo từng cuộc trò chuyện)
     # Bấm nút trong luồng đặt tour không tính vào giới hạn số câu hỏi (không gọi AI, không lưu tin nhắn).
@@ -850,19 +989,32 @@ def _xu_ly_chat(
     luc_khach_gui = lich_su_db.bay_gio()
 
     if not req.action and co_noi_dung_nhay_cam(req.message):
+        reply = tr(TRA_LOI_KHI_BI_CHAN, "I cannot respond to that message because it contains inappropriate language. Do you have another question about tours?")
         # Vẫn lưu để nhân viên đọc lại được khi cần (khiếu nại...), nhưng không báo nhân viên và không đưa vào ngữ cảnh của AI.
         nen.add_task(admin_chat.ghi_lich_su, kenh, ma_ngoai, khach, [
             {"loai": "CUSTOMER", "text": req.message, "luc": luc_khach_gui, "ma_tin": admin_chat.ma_tin_moi()},
-            {"loai": "BOT", "text": TRA_LOI_KHI_BI_CHAN, "luc": luc_khach_gui + timedelta(milliseconds=1), "ma_tin": admin_chat.ma_tin_moi()},
+            {"loai": "BOT", "text": reply, "luc": luc_khach_gui + timedelta(milliseconds=1), "ma_tin": admin_chat.ma_tin_moi()},
         ])
-        return {"reply": TRA_LOI_KHI_BI_CHAN, "tours": [], "goi_y": []}
+        return {"reply": reply, "tours": [], "goi_y": []}
 
-    # Khách web không có luồng nút bấm: không ghi, để API công khai không bị dùng để nhét dữ liệu vào database.
-    if req.action and token:
-        chu_tren_nut = (req.action.label or "").strip() or f"[Khách bấm nút {req.action.id[:100]}]"
-        nen.add_task(admin_chat.ghi_lich_su, kenh, ma_ngoai, khach, [
-            {"loai": "CUSTOMER", "text": chu_tren_nut, "luc": luc_khach_gui, "ma_tin": admin_chat.ma_tin_moi()},
-        ])
+    # Lời chào "hi" cần đúng hai ngôn ngữ, kể cả khi trang quản trị có mẫu tự động chào khách.
+    # Vẫn tôn trọng nhân viên đang nhận hội thoại và lưu tin khách trước tin bot qua history.
+    if not req.action and ngon_ngu.chao_hai_thu_tieng(tin_khach_goc):
+        staff = admin_chat.nhan_vien_dang_xu_ly(kenh, ma_ngoai)
+        ma_tin = ma_tin_khach or admin_chat.ma_tin_moi()
+        tin = [{"loai": "CUSTOMER", "text": tin_khach_goc, "luc": luc_khach_gui, "ma_tin": ma_tin}]
+        luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
+        if staff:
+            nen.add_task(admin_chat.ghi_lich_su, kenh, ma_ngoai, khach, tin)
+            return {"reply": "", "tours": [], "goi_y": [], "che_do": "STAFF"}
+        reply = ngon_ngu.CHAO_HAI_THU_TIENG
+        tin.append({"loai": "BOT", "text": reply, "luc": luc_khach_gui + timedelta(milliseconds=1), "ma_tin": admin_chat.ma_tin_moi()})
+        luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
+        nen.add_task(admin_chat.ghi_lich_su, kenh, ma_ngoai, khach, tin)
+        return {"reply": reply, "tours": [], "goi_y": []}
+
+    if ngon_ngu.en() and not req.action:
+        req.message = ngon_ngu.chuan_hoa_cau_hoi(req.message)
 
     # Báo tin khách cho trang quản trị TRƯỚC khi trả lời: nhân viên đang xử lý thì bot im, khách đòi gặp người thì báo nhân viên.
     # Backend không trả lời thì None: bot vẫn trả lời khách như thường, còn câu của khách được ghi thẳng vào database ngay.
@@ -880,26 +1032,26 @@ def _xu_ly_chat(
         ai_van_tra_loi = ly_do_som == "SDT" and co_cau_hoi_ngoai_sdt(req.message)
         bao_nhan_vien = doi_nguoi or bool(ly_do_som)
         ma_tin_khach = ma_tin_khach or admin_chat.ma_tin_moi()
-        tu_admin = admin_chat.inbound(kenh, ma_ngoai, req.message, khach, bao_nhan_vien, ma_tin=ma_tin_khach,
-                                      cau_bao=TRA_LOI_NHAN_VIEN_SOM[ly_do_som] if ly_do_som in CAU_BAO_RIENG else None)
+        tu_admin = admin_chat.inbound(kenh, ma_ngoai, tin_khach_goc, khach, bao_nhan_vien, ma_tin=ma_tin_khach,
+                                      cau_bao=TRA_LOI_NHAN_VIEN_EN.get(ly_do_som, "I have notified our customer service staff. They will contact you soon.") if ngon_ngu.en() and bao_nhan_vien else TRA_LOI_NHAN_VIEN_SOM[ly_do_som] if ly_do_som in CAU_BAO_RIENG else None)
         if tu_admin is None:
-            nen.add_task(admin_chat.ghi_tin_khach_truc_tiep, kenh, ma_ngoai, khach, req.message, luc_khach_gui, ma_tin_khach, bao_nhan_vien)
+            nen.add_task(admin_chat.ghi_tin_khach_truc_tiep, kenh, ma_ngoai, khach, tin_khach_goc, luc_khach_gui, ma_tin_khach, bao_nhan_vien)
         hanh_dong = (tu_admin or {}).get("action")
         if hanh_dong == "STAFF":
-            luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+            luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
             return {"reply": "", "tours": [], "goi_y": [], "che_do": "STAFF"}
         if hanh_dong == "CONTACT" and ai_van_tra_loi and tu_admin.get("reply"):
             cau_bao_nhan_vien, da_ghi_cau_bao = tu_admin["reply"], True
         elif hanh_dong in ("AUTO_REPLY", "CONTACT") and tu_admin.get("reply"):
-            luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+            luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
             luu_tin_nhan(session_key, "assistant", tu_admin["reply"], user_id=user_id)
             return {"reply": tu_admin["reply"], "tours": [], "goi_y": []}
         if ly_do_som and tu_admin is None and ai_van_tra_loi:
-            cau_bao_nhan_vien = TRA_LOI_NHAN_VIEN_SOM[ly_do_som]
+            cau_bao_nhan_vien = tr(TRA_LOI_NHAN_VIEN_SOM[ly_do_som], TRA_LOI_NHAN_VIEN_EN[ly_do_som])
         elif ly_do_som and tu_admin is None:
             # Trang quản trị không trả lời: tin đã ghi thẳng database kèm cờ báo nhân viên, trả câu viết sẵn thay vì để AI trả lời lạc đề.
-            reply = TRA_LOI_NHAN_VIEN_SOM[ly_do_som]
-            luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+            reply = tr(TRA_LOI_NHAN_VIEN_SOM[ly_do_som], TRA_LOI_NHAN_VIEN_EN[ly_do_som])
+            luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
             luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
             nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, reply, None, None, khach)
             return {"reply": reply, "tours": [], "goi_y": []}
@@ -921,15 +1073,27 @@ def _xu_ly_chat(
         don = ket_qua_dat_tour.pop("_don", None)
         if ket_qua_dat_tour.pop("_khong_ghi", False):
             return ket_qua_dat_tour
-        if not req.action:
-            luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+        if req.action:
+            # Chỉ ghi thao tác được luồng đặt tour tiếp nhận. Khách web đã định danh và có giới hạn IP.
+            chu_tren_nut = che_giay_to(unicodedata.normalize("NFC", (req.action.label or "").strip()))
+            chu_tren_nut = chu_tren_nut or f"[Khách bấm nút {req.action.id[:100]}]"
+            if req.action.note and req.action.id.startswith("sl:"):
+                chu_tren_nut += "\nLưu ý: " + req.action.note
+            ma_tin_khach = ma_tin_khach or admin_chat.ma_tin_moi()
+            nen.add_task(admin_chat.ghi_lich_su, kenh, ma_ngoai, khach, [
+                {"loai": "CUSTOMER", "text": chu_tren_nut, "luc": luc_khach_gui, "ma_tin": ma_tin_khach},
+            ])
+            if kenh == "WEB":
+                ket_qua_dat_tour["ma_tin"] = ma_tin_khach
+        else:
+            luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
             luu_tin_nhan(session_key, "assistant", ket_qua_dat_tour["reply"], user_id=user_id)
         nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, ket_qua_dat_tour["reply"], ket_qua_dat_tour.get("tours"), None, khach)
         if don:
             nen.add_task(admin_chat.deal, kenh, ma_ngoai, don, khach)
         return ket_qua_dat_tour
     if req.action:
-        return {"reply": "Mình chưa hiểu thao tác này. Bạn nhắn lại giúp mình nhé.", "tours": [], "goi_y": []}
+        return {"reply": tr("Mình chưa hiểu thao tác này. Bạn nhắn lại giúp mình nhé.", "I didn’t understand that selection. Please try again."), "tours": [], "goi_y": []}
 
     if dang_dat_do:
         # Câu này luồng đặt tour không nhận (khách hỏi câu khác giữa chừng) -> sẽ gọi AI nên áp đủ giới hạn như chat thường.
@@ -943,8 +1107,10 @@ def _xu_ly_chat(
     # Đặt sau luồng đặt tour và sau khi đã báo trang quản trị: nhân viên đang xử lý thì đã dừng ở trên, tin vẫn được lưu.
     loai_ngoai_le = None if hoi_muon_gap_nhan_vien(req.message) else ngoai_pham_vi.phan_loai(req.message)
     if loai_ngoai_le:
-        reply = ngoai_pham_vi.cau_tra_loi(loai_ngoai_le)
-        luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+        reply = tr(ngoai_pham_vi.cau_tra_loi(loai_ngoai_le),
+                   "I'm sorry you are feeling this way. Please speak with a trusted friend or family member. If you are in immediate danger, call emergency services at 115."
+                   if loai_ngoai_le == "TU_HAI" else "I can help with BenThanh Tourist tours and travel services. What would you like to know about our tours?")
+        luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
         luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
         nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, reply, None, None, khach)
         ma_luot = _ghi_vet_luot(nen, kenh, ma_ngoai, f"ngoai_pham_vi:{loai_ngoai_le}", req.message, [], None, bat_dau)
@@ -959,7 +1125,9 @@ def _xu_ly_chat(
             "CSKH để được hỗ trợ nhanh và chính xác nhất nhé. Bạn bấm vào link "
             f"Zalo bên dưới, nhân viên đã có sẵn tóm tắt nội dung bạn vừa hỏi.\n{ZALO_NHAN_VIEN_URL}"
         )
-        luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+        if ngon_ngu.en():
+            reply = f"I'll connect you with our customer service staff. Use the Zalo link below to speak to them directly.\n{ZALO_NHAN_VIEN_URL}"
+        luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
         luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
         nen.add_task(admin_chat.bot_reply, kenh, ma_ngoai, reply, None, None, khach)
         return {
@@ -971,10 +1139,12 @@ def _xu_ly_chat(
 
     con_lai: list[dict] = []
     canh_bao = None
-    if _co_cum_tu(req.message.lower(), TU_KHOA_HOI_HOTLINE):
+    # Khách GỬI số của mình ("0901… số đt của em đây ạ") không phải hỏi hotline (tin Zalo thật 2026-12: bot trả danh sách hotline).
+    khach_gui_so = bool(_rag.tim_sdt_viet_nam(req.message) or _rag.tim_sdt_quoc_te(req.message))
+    if _co_cum_tu(req.message.lower(), TU_KHOA_HOI_HOTLINE) and not khach_gui_so:
         nhanh = "hotline"
         # Hỏi số tổng đài / hotline: trả số THẬT có sẵn trong rules.py, không để AI tự nghĩ ra số.
-        tours, goi_y_lam_ro, reply = [], [], TRA_LOI_HOTLINE
+        tours, goi_y_lam_ro, reply = [], [], tr(TRA_LOI_HOTLINE, "Contact BenThanh Tourist at 1900 6668 or 028 3520 2020. Individual tour enquiries: 0832 666 000. Email: benthanh@benthanhtourist.com.\nHead office: 70 Lý Tự Trọng, Bến Thành Ward, Ho Chi Minh City. Individual Travel Centre: 03-05 Nguyễn Huệ, Sài Gòn Ward, Ho Chi Minh City. Ask to speak to staff for further help.")
     elif hoi_xem_tiep_tour(req.message) and (con_lai_truoc := dat_tour.doc_tour_con_lai(session_key)) is not None:
         # Xem tiếp danh sách theo dịp lễ: trả từ danh sách đã lưu, không gọi AI nên không tốn quota.
         nhanh = "xem_tiep"
@@ -982,30 +1152,37 @@ def _xu_ly_chat(
         dat_tour.ghi_tour_con_lai(session_key, con_lai)
         tours, goi_y_lam_ro = [chuan_hoa_the_tour(t) for t in trang], []
         if trang:
-            reply = f"Mình hiện tiếp {len(trang)} tour {trang[0]['ten_dip']} nhé:"
-            reply += "\n\n" + (nhac_xem_tiep(con_lai) if con_lai else "Đây là các tour cuối cùng theo dịp bạn hỏi rồi ạ.")
+            reply = tr(f"Mình hiện tiếp {len(trang)} tour {trang[0]['ten_dip']} nhé:", f"Here are {len(trang)} more tours for your requested holiday:")
+            reply += "\n\n" + (nhac_xem_tiep(con_lai) if con_lai else tr("Đây là các tour cuối cùng theo dịp bạn hỏi rồi ạ.", "These are the final tours for your requested holiday."))
         else:
-            reply = "Mình đã hiện hết tour theo dịp bạn hỏi rồi ạ. Bạn muốn xem dịp lễ hay điểm đến nào khác không?"
+            reply = tr("Mình đã hiện hết tour theo dịp bạn hỏi rồi ạ. Bạn muốn xem dịp lễ hay điểm đến nào khác không?", "I have shown all tours for your requested holiday. Would you like to explore another holiday or destination?")
     else:
         goi_y_gia: dict = {}
         goi_y_gan_dung: dict = {}
-        tours_raw = tim_tour_lien_quan(req.message, lich_su=lich_su, goi_y_gia=goi_y_gia, goi_y_gan_dung=goi_y_gan_dung)
+        tours_raw = tim_tour_lien_quan(req.message, lich_su=ngon_ngu.lich_su_rag(lich_su) if ngon_ngu.en() else lich_su, goi_y_gia=goi_y_gia, goi_y_gan_dung=goi_y_gan_dung)
         tin_nhan_vien = ghi_chu_nhan_vien(kenh, ma_ngoai, session_key)
         # Câu viết sẵn "chưa có tour X vào ngày/tháng Y" chỉ hiểu một nơi một ngày và không đọc tin nhân viên: nhân viên vừa hỏi khách
         # (câu khách là câu trả lời) hoặc câu nêu nhiều nơi / nhiều ngày thì để AI trả lời với cùng danh sách tour.
         nhan_vien_vua_hoi = bool(tin_nhan_vien) and la_cau_hoi_cua_nhan_vien(tin_nhan_vien.rsplit(chr(10), 1)[-1].split("Nhân viên:", 1)[-1])
         viet_san_duoc = not (nhan_vien_vua_hoi or nhieu_noi_hoac_nhieu_ngay(req.message))
         noi_khong_co = None if tours_raw or goi_y_gia or goi_y_gan_dung or trich_diem_den(req.message) else dia_danh_khong_co_tour(req.message)
+        cung_thoi_gian_noi_khong_co: list[dict] = []
+        # "sau Tết", "trước Tết 10 ngày": chưa quy ra được ngày nên không gợi ý tour "dịp Tết" (sai ý khách).
+        if noi_khong_co and not _rag.noi_lech_quanh_dip(req.message):
+            cung_thoi_gian_noi_khong_co = _rag.tour_khac_cung_thoi_gian(
+                _rag.bo_loc_thoi_gian(req.message), None, khoang=_rag.khoang_ngay_khach_hoi(req.message))
         if goi_y_gia:
             tours_raw = goi_y_gia["tours"]
         elif goi_y_gan_dung:
-            tours_raw = goi_y_gan_dung["tours"]
+            tours_raw = goi_y_gan_dung["tours"] + goi_y_gan_dung.get("cung_thoi_gian", [])
+        elif cung_thoi_gian_noi_khong_co and viet_san_duoc:
+            tours_raw = cung_thoi_gian_noi_khong_co
         theo_dip = bool(tours_raw and tours_raw[0].get("nhom_dip"))
         tours_raw, con_lai = chia_trang_dip(tours_raw)
         dat_tour.ghi_tour_con_lai(session_key, con_lai if theo_dip else None)
         tours = [chuan_hoa_the_tour(t) for t in tours_raw]
         goi_y_lam_ro = (
-            ["Trong nước", "Nước ngoài", "Dưới 10 triệu", "Từ 10-20 triệu", "Có tour nào độc lạ không?"]
+            [tr("Trong nước", "Domestic tours"), tr("Nước ngoài", "International tours"), tr("Dưới 10 triệu", "Under 10 million VND"), tr("Từ 10-20 triệu", "10–20 million VND"), tr("Có tour nào độc lạ không?", "Any unique tours?")]
             if hoi_tim_tour_thieu_thong_tin(req.message)
             else []
         )
@@ -1019,17 +1196,20 @@ def _xu_ly_chat(
                 tours = [chuan_hoa_the_tour(t) for t in goi_y_gia["tours"]]  # thẻ theo đúng thứ tự câu trả lời nêu
             elif noi_khong_co and viet_san_duoc:
                 nhanh = "viet_san_noi_khong_co"
-                reply = tra_loi_noi_khong_co_tour(noi_khong_co)
+                reply = tra_loi_noi_khong_co_tour(noi_khong_co, mang_xa_hoi, cung_thoi_gian_noi_khong_co,
+                                                  _rag.mo_ta_thoi_gian(req.message) if cung_thoi_gian_noi_khong_co else "")
             elif goi_y_gan_dung and viet_san_duoc:
                 nhanh = "viet_san_gan_dung"
-                reply = tra_loi_gan_dung(goi_y_gan_dung)
+                reply = tra_loi_gan_dung(goi_y_gan_dung, mang_xa_hoi)
             elif hoi_cach_dat_tour(req.message) and not mang_xa_hoi:
                 # Câu viết sẵn dẫn về app, không gọi AI (AI hay bảo khách nhắn "gặp nhân viên" để đặt).
                 nhanh = "viet_san_cach_dat"
-                reply = TRA_LOI_CACH_DAT_TOUR
+                reply = tr(TRA_LOI_CACH_DAT_TOUR, "You can book a tour in this chat. Tell me the tour or destination you want to book, for example ‘I want to book a tour to Japan’, and I will guide you step by step. You can also book directly in the Travel tab of the app. For assistance, call 1900 6668.")
             else:
                 # Dòng phân cách đã hiện sẵn trên thẻ; đưa cho AI thì nó chép lại nguyên văn vào câu trả lời.
                 ghi_chu = ghi_chu_kenh(kenh, khach)
+                if ngon_ngu.en():
+                    ghi_chu = (ghi_chu + "\n" if ghi_chu else "") + "Respond entirely in English. Keep official tour names, exact dates and exact prices in VND; never convert currencies or invent prices."
                 if nhan_vien_vua_hoi:
                     # Bug thật: nhân viên hỏi "rớt visa bao lâu rồi", khách đáp "Đầu tháng 4 e", AI vẫn hiểu là tìm tour tháng 4.
                     ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
@@ -1040,37 +1220,47 @@ def _xu_ly_chat(
                     # Câu "đã ghi nhận số, đã báo nhân viên" được nối sẵn ở cuối: AI chỉ trả lời câu hỏi, không nhắc lại (bug thật: nói 2 lần).
                     ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
                         "Hệ thống ĐÃ ghi nhận số điện thoại khách và báo nhân viên; câu báo này sẽ được thêm ở cuối. Chỉ trả lời câu hỏi của khách, "
-                        "không nhắc lại số điện thoại, không nói đã ghi nhận số hay nhân viên sẽ gọi."
+                        "không nhắc lại số điện thoại, không nói đã ghi nhận số hay nhân viên sẽ gọi. Câu mẫu \"Anh/Chị để lại số điện thoại...\" "
+                        "ở trên KHÔNG dùng lần này vì khách đã gửi số: mục không có trong dữ liệu thì bỏ qua, câu báo ở cuối đã nói nhân viên sẽ liên hệ."
                     )
+                if _rag.cac_ngay_mung_tet(req.message) and (mung_1 := _rag.mung_1_tet_sap_toi()):
+                    # Bug thật: AI tự đổi "mùng 2" thành 07/02 rồi gọi là "mùng 3". Đưa sẵn ngày dương cho AI.
+                    ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + "Ngày Tết Âm lịch: " + ", ".join(
+                        f"mùng {i} là {mung_1 + timedelta(days=i - 1):%d/%m/%Y}" for i in range(1, 6)) + "."
                 # Câu hỏi cọc / huỷ / bao gồm / tip...: đưa chính sách thật của tour khách đang hỏi (API chi tiết tour) cho Gemini.
                 chinh_sach = chinh_sach_tour.khoi_chinh_sach(req.message, tours)
-                reply = hoi_gemini(req.message, [{k: v for k, v in t.items() if k != "phan_cach_truoc"} for t in tours], lich_su, tin_nhan_vien,
+                reply = hoi_gemini(tin_khach_goc if ngon_ngu.en() else req.message, [{k: v for k, v in t.items() if k != "phan_cach_truoc"} for t in tours], lich_su, tin_nhan_vien,
                                    ghi_chu_kenh=ghi_chu, **({"chinh_sach": chinh_sach} if chinh_sach else {}))
                 # Giá là thứ khách tin nhất: câu nào AI nêu số tiền không có trong dữ liệu thật thì bỏ câu đó (thẻ tour vẫn hiện giá thật).
                 reply, gia_bia = kiem_tra_gia.loc_gia_bia(
                     reply, tours, [req.message, chinh_sach or "", tin_nhan_vien or "", *(str(m.get("content") or "") for m in lich_su)])
                 if gia_bia:
                     canh_bao = "gia_khong_nguon:" + ",".join(map(str, gia_bia[:5]))
+                if cau_bao_nhan_vien:
+                    reply = bo_cau_xin_so(reply)
         except Exception:
             # AI treo / hết quota / mất mạng: khách vẫn nhận được thẻ tour (đã tìm xong ở trên) thay vì lỗi 500.
             reply = None
         if not reply or not reply.strip():
             nhanh = "ai_loi" if nhanh == "ai" and not canh_bao else nhanh
-            reply = TRA_LOI_KHI_AI_LOI_CO_TOUR if tours else TRA_LOI_KHI_AI_LOI
+            reply = tr(TRA_LOI_KHI_AI_LOI_CO_TOUR, "I found some suitable tours. Please see the tour cards below.") if tours else tr(TRA_LOI_KHI_AI_LOI, "The assistant is currently busy. Please try again in a few minutes.")
         if theo_dip and hoi_dip_le_chung(req.message):
-            reply = f"Dịp lễ gần nhất là {tours_raw[0]['ten_dip'].removeprefix('dịp ')}.\n\n{reply}"
+            reply = tr(f"Dịp lễ gần nhất là {tours_raw[0]['ten_dip'].removeprefix('dịp ')}.\n\n{reply}", f"Here are tours for the upcoming holiday.\n\n{reply}")
         if con_lai:
             reply += "\n\n" + nhac_xem_tiep(con_lai)
     dat_tour.ghi_tour_gan_nhat(session_key, tours)
     # Web: mỗi thẻ tour có nút "Đặt tour này" riêng (static/chat.html) nên không cần nút chung bắt chọn lại tour (chủ dự án yêu cầu 2026-11-26).
     if tours and not goi_y_lam_ro and not mang_xa_hoi and kenh != "WEB":
-        goi_y_lam_ro = ["Tôi muốn đặt tour này"]
+        goi_y_lam_ro = [tr("Tôi muốn đặt tour này", "I want to book this tour")]
     if tours and con_lai:
-        goi_y_lam_ro = ["Còn tour nào không", *goi_y_lam_ro]
+        goi_y_lam_ro = [tr("Còn tour nào không", "Show more tours"), *goi_y_lam_ro]
 
     # Khách hỏi câu khác GIỮA luồng đặt tour: trả lời xong thì nhắc + hiện lại nút của bước đang dở để khách đặt tiếp.
     # Khách đang xem TOUR KHÁC (câu hỏi ra thẻ tour không có tour đang đặt): hỏi 3 hướng thay vì chỉ nhắc đặt tiếp.
-    nhac = dat_tour.nhac_buoc_dang_do(session_key, tour_khac=dat_tour.hoi_tour_khac(session_key, tours)) if dang_dat_do else None
+    # Nơi khách hỏi chưa có tour cũng là nhu cầu tư vấn khác, dù không có thẻ tour để so sánh.
+    nhac = dat_tour.nhac_buoc_dang_do(
+        session_key, tour_khac=nhanh == "viet_san_noi_khong_co" or dat_tour.hoi_tour_khac(session_key, tours)
+    ) if dang_dat_do else None
     if nhac:
         reply = reply + "\n\n" + nhac.pop("reply")
         goi_y_lam_ro = []
@@ -1080,7 +1270,7 @@ def _xu_ly_chat(
         reply = reply + "\n\n" + cau_bao_nhan_vien
         if not da_ghi_cau_bao:
             tra_loi_ghi_lai = reply
-    luu_tin_nhan(session_key, "user", req.message, user_id=user_id)
+    luu_tin_nhan(session_key, "user", tin_khach_goc, user_id=user_id)
     luu_tin_nhan(session_key, "assistant", reply, user_id=user_id)
     # Chạy sau khi đã trả lời khách để khách không phải chờ thêm.
     token_ai = lay_token_cau_vua_hoi()

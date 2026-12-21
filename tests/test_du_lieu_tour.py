@@ -92,7 +92,8 @@ class TimTourTheoDiemDen(unittest.TestCase):
     def test_tu_thuong_khong_bi_hieu_nham_la_diem_den(self):
         """'ngày', 'ngân sách', 'anh/chị', 'thái độ'… không được kéo ra tour Nga/Anh/Thái."""
         for cau in ["Tour mấy ngày?", "ngân sách bao nhiêu", "nghĩ lễ đi đâu", "anh tư vấn giúp em tour biển", "chị ơi cho em hỏi tour",
-                    "tour re nhat la tour nao", "tour nao dep nhat", "tôi đồng ý", "2 người lớn 1 trẻ em", "mình có ý kiến"]:
+                    "tour re nhat la tour nao", "tour nao dep nhat", "tôi đồng ý", "2 người lớn 1 trẻ em", "mình có ý kiến",
+                    "Mình cần thông tin tour ạ"]:  # bỏ dấu "can thong" từng dính "can tho" (Cần Thơ), tin thật 2026-12
             with self.subTest(cau=cau):
                 self.assertIsNone(rag.trich_diem_den(cau), f"'{cau}' bị hiểu thành điểm đến")
 
@@ -107,6 +108,20 @@ class TimTourTheoDiemDen(unittest.TestCase):
         self.assertTrue(all(t["gia"] <= 10_500_000 for t in tours), [t["gia"] for t in tours])
         tours = rag.tim_tour_lien_quan("tour trên 100 triệu")
         self.assertTrue(all(t["gia"] >= 100_000_000 for t in tours), [t["gia"] for t in tours])
+
+    def test_so_tien_giam_khong_phai_ngan_sach(self):
+        # Tin Facebook thật 2026-12: "mỗi người giảm 2 triệu" bị trả "chưa có tour Jeju nào dưới 2 triệu".
+        for cau in ["Tour đi Hàn có đảo Jeju, 5 người, mỗi người giảm 2 triệu", "có voucher 500k không", "ưu đãi 1tr phải không", "Ưu đãi tốt nhất- mỗi người giám 2 triệu"]:
+            with self.subTest(cau=cau):
+                self.assertIsNone(rag.trich_ngan_sach(cau))
+        self.assertEqual(rag.trich_ngan_sach("tour dưới 10 triệu, được giảm 1 triệu không"), 10_000_000)
+
+    def test_so_dem_khong_phai_ngan_sach(self):
+        # Tin Facebook thật 2026-12: "chỉ có 3đ" (3 đêm) bị hiểu là ngân sách 3 đồng.
+        for cau in ["có tuor 5n 4 đêm\nko\nhay chỉ có 3đ", "tour 4N3Đ", "đi 2d1d"]:
+            with self.subTest(cau=cau):
+                self.assertIsNone(rag.trich_ngan_sach(cau))
+        self.assertEqual(rag.trich_ngan_sach("tour dưới 5.000.000đ"), 5_000_000)
 
     def test_trong_nuoc_nuoc_ngoai(self):
         for cau, lh in [("tour trong nước", "Trong Nước"), ("tour nước ngoài", "Nước Ngoài")]:

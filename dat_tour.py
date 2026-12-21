@@ -23,6 +23,7 @@ import httpx
 from config import BENTHANH_API_BASE, BENTHANH_HEADERS, NESTJS_BASE_URL
 from database import ket_noi
 import rag
+from ngon_ngu import en, tr
 from rag import bo_dau, hoi_muon_gap_nhan_vien, tim_tour_lien_quan, trich_diem_den
 
 TRANG_THAI_HET_HAN_PHUT = 120
@@ -150,6 +151,8 @@ _CHI_TOUR_VUA_GOI_Y = re.compile(r"\b(nay|do|vua roi|tren|kia|ay)\b")
 # Đang đặt dở mà nói "đổi lịch khởi hành", "đổi ngày", "chọn lại ngày", "ngày khác" -> đổi ngày của ĐƠN ĐANG ĐẶT
 # (khách đã đặt xong rồi muốn đổi lịch thì không còn phiên đặt -> vẫn chuyển nhân viên).
 _DOI_NGAY = re.compile(r"\b(doi|chon|lay) (lai |sang |qua )?(ngay|lich)\b|\b(ngay|lich) (khoi hanh )?khac\b")
+# Khách tìm tour khác có thể không dùng dấu hỏi, hoặc gõ nhầm "không" thành "kpo".
+_HOI_TIM_TOUR = re.compile(r"\b(co|con|xem|tim|tu van|goi y) tour\b")
 # Câu hỏi: có dấu "?" hoặc có từ để hỏi / kết thúc bằng từ để hỏi (không tính các từ đệm cuối câu).
 _TU_HOI = re.compile(r"\b(bao nhieu|the nao|ra sao|tai sao|vi sao|la gi|khi nao|bao gio|bao lau|o dau|may gio)\b")
 _DUOI_HOI = ("khong", "ko", "hong", "chua", "chu", "sao", "nhi", "ha")
@@ -300,7 +303,7 @@ def tao_booking(token: str, st: dict) -> tuple[dict | None, str | None]:
     Trả (booking, None) khi thành công, (None, thông_báo_lỗi) khi hỏng.
     """
     if not NESTJS_BASE_URL or not token:
-        return None, "Mình chưa xác thực được tài khoản của bạn nên chưa đặt tour được. Bạn đăng nhập lại rồi thử lại giúp mình nhé."
+        return None, tr("Mình chưa xác thực được tài khoản của bạn nên chưa đặt tour được. Bạn đăng nhập lại rồi thử lại giúp mình nhé.", "I could not verify your account. Please sign in again before booking.")
 
     than = {
         "tourKey": st["tour"]["key"],
@@ -322,7 +325,7 @@ def tao_booking(token: str, st: dict) -> tuple[dict | None, str | None]:
     except httpx.RequestError:
         # Có thể request ĐÃ tới nơi và tạo đơn rồi (timeout/mất mạng giữa chừng) ->
         # tuyệt đối không tự đặt lại, bảo khách kiểm tra lịch sử để tránh đặt trùng 2 đơn.
-        return None, "Mình chưa nhận được phản hồi từ hệ thống đặt tour. Bạn kiểm tra mục “Lịch sử đặt tour” giúp mình nhé — nếu chưa có đơn nào thì bạn bấm “Đồng ý” lại."
+        return None, tr("Mình chưa nhận được phản hồi từ hệ thống đặt tour. Bạn kiểm tra mục “Lịch sử đặt tour” giúp mình nhé — nếu chưa có đơn nào thì bạn bấm “Đồng ý” lại.", "I have not received a response from the booking system. Check your booking history before confirming again to avoid a duplicate booking.")
 
     if r.status_code in (200, 201):
         payload = r.json()
@@ -330,7 +333,7 @@ def tao_booking(token: str, st: dict) -> tuple[dict | None, str | None]:
         return (data if isinstance(data, dict) else {}), None
 
     if r.status_code == 401:
-        return None, "Phiên đăng nhập của bạn đã hết hạn. Bạn đăng nhập lại rồi đặt tour giúp mình nhé."
+        return None, tr("Phiên đăng nhập của bạn đã hết hạn. Bạn đăng nhập lại rồi đặt tour giúp mình nhé.", "Your session has expired. Please sign in again before booking.")
 
     # 400/404... backend trả lý do cụ thể (hết chỗ, voucher sai, đợt không hợp lệ) -> nói đúng lý do cho khách.
     ly_do = ""
@@ -341,7 +344,7 @@ def tao_booking(token: str, st: dict) -> tuple[dict | None, str | None]:
             ly_do = "; ".join(m) if isinstance(m, list) else str(m or "")
     except Exception:
         pass
-    return None, (f"Mình chưa đặt được tour: {ly_do}" if ly_do else "Mình chưa đặt được tour do hệ thống đang bận. Bạn thử lại sau ít phút nhé.")
+    return None, (tr(f"Mình chưa đặt được tour: {ly_do}", f"I could not complete the booking: {ly_do}") if ly_do else tr("Mình chưa đặt được tour do hệ thống đang bận. Bạn thử lại sau ít phút nhé.", "The booking system is busy. Please try again in a few minutes."))
 
 
 def lay_than_nhan(token: str) -> list[dict] | None:
@@ -385,9 +388,9 @@ def _dmy(iso: str) -> str:
 
 def _tien(v) -> str:
     try:
-        return f"{int(round(float(v))):,}".replace(",", ".") + " đ"
+        return tr(f"{int(round(float(v))):,}".replace(",", ".") + " đ", f"{int(round(float(v))):,} VND")
     except (TypeError, ValueError):
-        return "liên hệ"
+        return tr("liên hệ", "contact us")
 
 
 def _tuoi(dob_iso: str, ngay_di: str) -> int | None:
@@ -408,6 +411,12 @@ def _kq(
 ) -> dict:
     out = {"reply": reply, "tours": [], "goi_y": []}
     if choices:
+        if en():
+            labels = {"huy": "Cancel booking", "xn:dong_y": "Agree", "xn:khong": "Disagree",
+                      "doi:ngay": "Change departure date", "doi:so_nguoi": "Change number of guests",
+                      "doi:nguoi": "Change travel companions", "dd:tu_van": "Continue exploring new tours",
+                      "sl:custom": "Custom", "nguoi:skip": "Enter later", "nguoi:ok": "Continue"}
+            choices = [{**c, "label": labels.get(c["id"], c["label"])} for c in choices]
         out["choices"] = choices
         if multi:
             out["multi"] = True
@@ -433,18 +442,20 @@ def _nut_doi(web: bool = False) -> list[dict]:
 
 
 def _nut_ngay(dots: list[dict]) -> list[dict]:
-    return [{"id": f"dot:{d['key']}", "label": f"{_dmy(d['date'])} · còn {d['seats']} chỗ · {_tien(d['price'])}"} for d in dots[:8]] + [_NUT_HUY]
+    return [{"id": f"dot:{d['key']}", "label": tr(f"{_dmy(d['date'])} · còn {d['seats']} chỗ · {_tien(d['price'])}", f"{_dmy(d['date'])} · {d['seats']} seats left · {_tien(d['price'])}")} for d in dots[:8]] + [_NUT_HUY]
 
 
 def _ghi_chu_ngay(dots: list[dict]) -> str:
     """Nút chỉ hiện 8 ngày đầu; còn nhiều hơn thì liệt kê nốt bằng chữ để khách thấy đủ (và gõ ngày muốn chọn)."""
     if len(dots) <= 8:
         return ""
-    return "\nCác ngày khác: " + ", ".join(_dmy(d["date"]) for d in dots[8:]) + " (bạn gõ ngày muốn chọn, ví dụ “10/12”)."
+    return tr("\nCác ngày khác: ", "\nOther departure dates: ") + ", ".join(_dmy(d["date"]) for d in dots[8:]) + tr(" (bạn gõ ngày muốn chọn, ví dụ “10/12”).", " (type a date, for example 10/12).")
 
 
 def _nut_so_nguoi() -> list[dict]:
-    return [{"id": f"sl:{n},0,0", "label": f"{n} người lớn"} for n in (1, 2, 3, 4)] + [_NUT_HUY]
+    return [{"id": f"sl:{n},0,0", "label": tr(f"{n} người", f"{n} {'person' if n == 1 else 'people'}")} for n in (1, 2, 3)] + [
+        {"id": "sl:custom", "label": "Tùy chọn số người"}, _NUT_HUY
+    ]
 
 
 # ---------------------------------------------------------------- các bước
@@ -481,19 +492,19 @@ def _hoi_chon_tour(session_key: str, st: dict, cands: list[dict], cau: str = "")
     _ghi(session_key, st)
     if cands:
         return _kq(
-            "Bạn muốn đặt tour nào ạ? Bạn bấm chọn bên dưới hoặc gõ tên tour/điểm đến nhé.",
+            tr("Bạn muốn đặt tour nào ạ? Bạn bấm chọn bên dưới hoặc gõ tên tour/điểm đến nhé.", "Which tour would you like to book? Select a tour below or type the tour name or destination."),
             [{"id": f"tour:{c['key']}", "label": c["ten"][:60]} for c in cands[:5]] + [_NUT_HUY],
         )
     # Không có tour nào để chọn: ưu tiên các tour vừa gợi ý trong cuộc trò chuyện, không có thì gợi ý vài tour sắp đi.
     goi_y = (st.get("last_tours") or [])[:5] or tour_goi_y()
     # Khách có nói tên tour/điểm đến (còn chữ sau khi bỏ "đặt tour", "giúp mình"...) mà không tìm ra -> nói rõ là chưa thấy.
     mo_dau = (
-        "Mình chưa tìm thấy tour nào khớp với nơi bạn nói. Bạn gõ tên điểm đến khác (ví dụ Đà Lạt, Nhật Bản, Đài Loan)"
+        tr("Mình chưa tìm thấy tour nào khớp với nơi bạn nói. Bạn gõ tên điểm đến khác (ví dụ Đà Lạt, Nhật Bản, Đài Loan)", "I could not find a matching tour for that destination. Please enter another destination, such as Da Lat, Japan or Taiwan")
         if cau and _bo_cum_dat_tour(cau)
-        else "Bạn muốn đặt tour nào ạ? Bạn gõ tên tour/điểm đến"
+        else tr("Bạn muốn đặt tour nào ạ? Bạn gõ tên tour/điểm đến", "Which tour would you like to book? Enter the tour name or destination")
     )
     return _kq(
-        mo_dau + (" hoặc chọn một tour gợi ý bên dưới nhé." if goi_y else " nhé."),
+        mo_dau + (tr(" hoặc chọn một tour gợi ý bên dưới nhé.", " or select a suggested tour below.") if goi_y else tr(" nhé.", ".")),
         [{"id": f"tour:{c['key']}", "label": c["ten"][:60]} for c in goi_y] + [_NUT_HUY],
     )
 
@@ -583,7 +594,7 @@ def _chon_tour(session_key: str, st: dict, tour_key: str) -> dict:
     if not data:
         # Giữ lại các tour vừa gợi ý để khách thử lại "đặt tour này" được khi API ổn.
         _ket_thuc_luong(session_key, st)
-        return _kq("Mình chưa lấy được thông tin tour lúc này. Bạn thử lại sau ít phút hoặc xem tour trực tiếp trong mục Du lịch nhé.")
+        return _kq(tr("Mình chưa lấy được thông tin tour lúc này. Bạn thử lại sau ít phút hoặc xem tour trực tiếp trong mục Du lịch nhé.", "I cannot retrieve the tour details right now. Please try again in a few minutes or view the tour directly."))
     dots = cac_dot_khoi_hanh(data)
     st["tour"] = {
         "key": tour_key,
@@ -593,25 +604,25 @@ def _chon_tour(session_key: str, st: dict, tour_key: str) -> dict:
     st["dots"] = dots
     if not dots:
         _ket_thuc_luong(session_key, st)
-        return _kq(f"Tour “{st['tour']['ten']}” hiện chưa có ngày khởi hành còn chỗ. Bạn muốn xem tour khác không ạ?")
+        return _kq(tr(f"Tour “{st['tour']['ten']}” hiện chưa có ngày khởi hành còn chỗ. Bạn muốn xem tour khác không ạ?", f"Tour “{st['tour']['ten']}” currently has no available departures. Would you like to see another tour?"))
     if len(dots) == 1:
         return _chon_dot(session_key, st, dots[0], tu_dong=True)
     st["step"] = "chon_ngay"
     _ghi(session_key, st)
     return _kq(
-        f"Tour “{st['tour']['ten']}” có {len(dots)} ngày khởi hành. Bạn chọn ngày nào ạ?" + _ghi_chu_ngay(dots),
+        tr(f"Tour “{st['tour']['ten']}” có {len(dots)} ngày khởi hành. Bạn chọn ngày nào ạ?", f"Tour “{st['tour']['ten']}” has {len(dots)} departure dates. Which date would you prefer?") + _ghi_chu_ngay(dots),
         _nut_ngay(dots),
     )
 
 
-_CAU_HOI_SO_NGUOI = "Bạn đi mấy người? Bạn bấm chọn hoặc gõ ví dụ “2 người lớn 1 trẻ em”."
+_CAU_HOI_SO_NGUOI = "Bạn đi mấy người? Chọn 1–3 người lớn hoặc Tùy chọn để nhập số người lớn và trẻ em. Bạn cũng có thể gõ “2 người lớn 1 trẻ em”."
 
 
 def _hoi_so_nguoi(session_key: str, st: dict, mo_dau: str = "") -> dict:
     st["step"] = "so_nguoi"
     _ghi(session_key, st)
     return _kq(
-        (mo_dau + "\n" if mo_dau else "") + _CAU_HOI_SO_NGUOI,
+        (mo_dau + "\n" if mo_dau else "") + tr(_CAU_HOI_SO_NGUOI, "How many people are travelling? Choose 1–3 adults or Custom to enter adults and children. You can also type ‘2 adults 1 child’."),
         _nut_so_nguoi(),
     )
 
@@ -627,11 +638,11 @@ def _chon_dot(session_key: str, st: dict, dot: dict, tu_dong: bool = False) -> d
             return _tom_tat(session_key, st)
         for k in ("adults", "children", "infants", "relative_ids"):
             st.pop(k, None)
-        return _hoi_so_nguoi(session_key, st, f"Ngày {_dmy(dot['date'])} chỉ còn {dot['seats']} chỗ, không đủ cho {tong} khách.")
+        return _hoi_so_nguoi(session_key, st, tr(f"Ngày {_dmy(dot['date'])} chỉ còn {dot['seats']} chỗ, không đủ cho {tong} khách.", f"Only {dot['seats']} seats remain on {_dmy(dot['date'])}, which is insufficient for {tong} guests."))
     mo_dau = (
-        f"Tour “{st['tour']['ten']}” chỉ có một ngày khởi hành là {_dmy(dot['date'])}, mình chốt ngày này cho bạn nhé (còn {dot['seats']} chỗ, {_tien(dot['price'])}/người lớn)."
+        tr(f"Tour “{st['tour']['ten']}” chỉ có một ngày khởi hành là {_dmy(dot['date'])}, mình chốt ngày này cho bạn nhé (còn {dot['seats']} chỗ, {_tien(dot['price'])}/người lớn).", f"Tour “{st['tour']['ten']}” has one departure on {_dmy(dot['date'])}. I have selected it ({dot['seats']} seats left, {_tien(dot['price'])}/adult).")
         if tu_dong
-        else f"Mình chốt ngày {_dmy(dot['date'])} (còn {dot['seats']} chỗ, {_tien(dot['price'])}/người lớn)."
+        else tr(f"Mình chốt ngày {_dmy(dot['date'])} (còn {dot['seats']} chỗ, {_tien(dot['price'])}/người lớn).", f"Selected departure: {_dmy(dot['date'])} ({dot['seats']} seats left, {_tien(dot['price'])}/adult).")
     )
     return _hoi_so_nguoi(session_key, st, mo_dau)
 
@@ -701,18 +712,18 @@ def phan_tich_so_nguoi(text: str, can_don_vi: bool = False) -> tuple[int, int, i
     return a, c, i
 
 
-def _chon_so_nguoi(session_key: str, st: dict, token: str, a: int, c: int, i: int) -> dict:
+def _chon_so_nguoi(session_key: str, st: dict, token: str, a: int, c: int, i: int, ghi_chu: str = "") -> dict:
     tong = a + c + i
     seats = st["dot"]["seats"] or 0
     if min(a, c, i) < 0:
-        return _hoi_so_nguoi(session_key, st, "Số người chưa hợp lệ.")
+        return _hoi_so_nguoi(session_key, st, tr("Số người chưa hợp lệ.", "The number of guests is invalid."))
     if a < 1:
-        return _hoi_so_nguoi(session_key, st, "Cần có ít nhất 1 người lớn đi cùng.")
+        return _hoi_so_nguoi(session_key, st, tr("Cần có ít nhất 1 người lớn đi cùng.", "At least one adult must travel with the group."))
     if tong > TOI_DA_KHACH:
-        return _hoi_so_nguoi(session_key, st, f"Mỗi đơn mình nhận tối đa {TOI_DA_KHACH} khách. Đoàn đông hơn bạn liên hệ nhân viên để được báo giá đoàn nhé.")
+        return _hoi_so_nguoi(session_key, st, tr(f"Mỗi đơn mình nhận tối đa {TOI_DA_KHACH} khách. Đoàn đông hơn bạn liên hệ nhân viên để được báo giá đoàn nhé.", f"Each booking allows up to {TOI_DA_KHACH} guests. For larger groups, please contact our staff for a group quote."))
     if tong > seats:
-        return _hoi_so_nguoi(session_key, st, f"Ngày này chỉ còn {seats} chỗ nên mình chưa nhận được {tong} khách.")
-    st.update({"adults": a, "children": c, "infants": i})
+        return _hoi_so_nguoi(session_key, st, tr(f"Ngày này chỉ còn {seats} chỗ nên mình chưa nhận được {tong} khách.", f"There are only {seats} seats available on this date, which is insufficient for {tong} guests."))
+    st.update({"adults": a, "children": c, "infants": i, "ghi_chu_khach": ghi_chu})
     return _hoi_nguoi_di_cung(session_key, st, token)
 
 
@@ -749,7 +760,7 @@ def _hoi_nguoi_di_cung(session_key: str, st: dict, token: str) -> dict:
     _ghi(session_key, st)
     nut, toi_da = _nut_than_nhan(st)
     return _kq(
-        f"Bạn là khách số 1. Còn {toi_da} người đi cùng, bạn chọn trong danh sách thân nhân (tối đa {toi_da} người), hoặc chọn “Nhập sau ở trang booking”.",
+        tr(f"Bạn là khách số 1. Còn {toi_da} người đi cùng, bạn chọn trong danh sách thân nhân (tối đa {toi_da} người), hoặc chọn “Nhập sau ở trang booking”.", f"You are traveller 1. Select up to {toi_da} companions from your saved travellers or choose Enter later."),
         nut, multi=True, toi_da=toi_da,
     )
 
@@ -769,25 +780,32 @@ def _tom_tat(session_key: str, st: dict) -> dict:
     a, c, i = st["adults"], st["children"], st["infants"]
     gia = float(st["dot"]["price"] or 0)
     tong_tien = a * gia + c * gia * GIA_TRE_EM + i * gia * GIA_EM_BE
-    phan = [f"{a} người lớn"] + ([f"{c} trẻ em"] if c else []) + ([f"{i} em bé"] if i else [])
+    phan = [tr(f"{a} người lớn", f"{a} adult(s)")] + ([tr(f"{c} trẻ em", f"{c} child(ren)")] if c else []) + ([tr(f"{i} em bé", f"{i} infant(s)")] if i else [])
     ten_di_cung = [r["ten"] for r in st.get("rels", []) if r["id"] in st.get("relative_ids", [])]
     dong = [
-        "Mình tóm tắt đơn đặt tour của bạn:",
+        tr("Mình tóm tắt đơn đặt tour của bạn:", "Here is your booking summary:"),
         f"• Tour: {st['tour']['ten']}",
-        f"• Khởi hành: {_dmy(st['dot']['date'])}" + (f" (mã {st['dot']['code']})" if st["dot"].get("code") else ""),
-        f"• Số khách: {', '.join(phan)}",
+        tr(f"• Khởi hành: {_dmy(st['dot']['date'])}", f"• Departure: {_dmy(st['dot']['date'])}") + (tr(f" (mã {st['dot']['code']})", f" (code {st['dot']['code']})") if st["dot"].get("code") else ""),
+        tr(f"• Số khách: {', '.join(phan)}", f"• Guests: {', '.join(phan)}"),
     ]
+    if st.get("ghi_chu_khach"):
+        dong.append(tr(f"• Lưu ý: {st['ghi_chu_khach']}", f"• Notes: {st['ghi_chu_khach']}"))
+        dong.append(tr("  Nhân viên sẽ xác nhận lại số khách, yêu cầu đặc biệt và giá khi liên hệ.", "  Our staff will confirm the total guest count, special requirements and price when they contact you."))
     if ten_di_cung:
         con_lai = (a + c + i - 1) - len(ten_di_cung)
-        dong.append(f"• Người đi cùng: {', '.join(ten_di_cung)}" + (f" (còn {con_lai} người bạn nhập ở trang booking)" if con_lai > 0 else ""))
+        dong.append(tr(f"• Người đi cùng: {', '.join(ten_di_cung)}", f"• Travel companions: {', '.join(ten_di_cung)}") + (tr(f" (còn {con_lai} người bạn nhập ở trang booking)", f" ({con_lai} more travellers to enter on the booking page)") if con_lai > 0 else ""))
     web = khach_web(session_key)
     if web and a + c + i > 1:
-        dong.append("• Thông tin người đi cùng: nhân viên sẽ hỏi bạn khi liên hệ xác nhận")
-    dong.append(f"• Tổng tiền tạm tính: {_tien(tong_tien)}" if gia else "• Tổng tiền: vui lòng liên hệ")
-    dong.append("  (trẻ em tính 80%, em bé tính 40% giá người lớn; chưa áp voucher — bạn muốn dùng voucher thì báo nhân viên CSKH khi xác nhận đơn nhé)")
+        dong.append(tr("• Thông tin người đi cùng: nhân viên sẽ hỏi bạn khi liên hệ xác nhận", "• Traveller details: our staff will ask when confirming your request"))
+    dong.append(tr(f"• Tổng tiền tạm tính: {_tien(tong_tien)}", f"• Estimated total: {_tien(tong_tien)}") if gia else tr("• Tổng tiền: vui lòng liên hệ", "• Total: please contact us"))
+    if st.get("ghi_chu_khach") and not i:
+        dong.append(tr("  (tạm tính theo số người lớn và trẻ em đã nhập, trẻ em tính 80%; nhân viên sẽ xác nhận chi phí phát sinh, bé sơ sinh và voucher nếu có)",
+                       "  (estimated from the adults and children entered, with children at 80% of the adult price. Staff will confirm any extra charges, infant pricing and vouchers.)"))
+    else:
+        dong.append(tr("  (trẻ em tính 80%, em bé tính 40% giá người lớn; chưa áp voucher — bạn muốn dùng voucher thì báo nhân viên CSKH khi xác nhận đơn nhé)", "  (children: 80%, infants: 40% of the adult price. Vouchers are not applied yet. Please tell our staff if you have a voucher.)"))
     if st["tour"]["foreign"] and DUNG_THAN_NHAN and not web:
-        dong.append("• Tour nước ngoài: mỗi khách cần số hộ chiếu và số visa, bạn nhập ở trang booking.")
-    dong.append("Bạn có đồng ý với thông tin này không ạ?")
+        dong.append(tr("• Tour nước ngoài: mỗi khách cần số hộ chiếu và số visa, bạn nhập ở trang booking.", "• International tour: enter passport and visa details on the booking page."))
+    dong.append(tr("Bạn có đồng ý với thông tin này không ạ?", "Do you agree with these details?"))
     st["step"] = "xac_nhan"
     _ghi(session_key, st)
     return _kq("\n".join(dong), list(_NUT_XAC_NHAN))
@@ -807,7 +825,7 @@ def _dong_y(session_key: str, st: dict, token: str = "") -> dict:
     if dots is None:
         # Không kiểm tra lại được: giữ nguyên phiên ở bước xác nhận để khách bấm lại, không đặt theo dữ liệu có thể đã cũ.
         return _kq(
-            "Mình chưa kiểm tra lại được số chỗ và giá của tour lúc này nên chưa đặt tour được. Bạn bấm “Đồng ý” lại sau ít phút giúp mình nhé.",
+            tr("Mình chưa kiểm tra lại được số chỗ và giá của tour lúc này nên chưa đặt tour được. Bạn bấm “Đồng ý” lại sau ít phút giúp mình nhé.", "I cannot recheck availability and price right now. Please try confirming again in a few minutes."),
             list(_NUT_XAC_NHAN),
         )
     st["dots"] = dots
@@ -815,22 +833,22 @@ def _dong_y(session_key: str, st: dict, token: str = "") -> dict:
     if not moi or (moi["seats"] or 0) < tong:
         if not dots:
             _ket_thuc_luong(session_key, st)
-            return _kq(f"Rất tiếc, tour “{st['tour']['ten']}” vừa hết ngày khởi hành còn chỗ nên mình chưa đặt tiếp được. Bạn muốn xem tour khác không ạ?")
+            return _kq(tr(f"Rất tiếc, tour “{st['tour']['ten']}” vừa hết ngày khởi hành còn chỗ nên mình chưa đặt tiếp được. Bạn muốn xem tour khác không ạ?", f"Sorry, tour “{st['tour']['ten']}” no longer has an available departure. Would you like to see another tour?"))
         ly_do = (
-            f"Ngày {_dmy(cu['date'])} chỉ còn {moi['seats']} chỗ, không đủ cho {tong} khách"
+            tr(f"Ngày {_dmy(cu['date'])} chỉ còn {moi['seats']} chỗ, không đủ cho {tong} khách", f"Only {moi['seats']} seats remain on {_dmy(cu['date'])}, which is insufficient for {tong} guests")
             if moi
-            else f"Rất tiếc, ngày {_dmy(cu['date'])} vừa hết chỗ hoặc không còn mở bán"
+            else tr(f"Rất tiếc, ngày {_dmy(cu['date'])} vừa hết chỗ hoặc không còn mở bán", f"Sorry, the departure on {_dmy(cu['date'])} is sold out or no longer available")
         )
         st.pop("dot", None)
         st["step"] = "chon_ngay"
         _ghi(session_key, st)
-        return _kq(ly_do + ". Bạn chọn ngày khởi hành khác giúp mình nhé." + _ghi_chu_ngay(dots), _nut_ngay(dots))
+        return _kq(ly_do + tr(". Bạn chọn ngày khởi hành khác giúp mình nhé.", ". Please select another departure date.") + _ghi_chu_ngay(dots), _nut_ngay(dots))
     st["dot"] = moi
     if float(moi["price"] or 0) != float(cu["price"] or 0):
         # Giá vừa đổi: không đặt im lặng theo giá mới, hiện lại bảng tóm tắt với tổng tiền mới và hỏi lại.
         res = _tom_tat(session_key, st)
         res["reply"] = (
-            f"Giá ngày {_dmy(moi['date'])} vừa thay đổi: {_tien(moi['price'])}/người lớn (trước đó {_tien(cu['price'])}). Mình cập nhật lại đơn cho bạn nhé.\n"
+            tr(f"Giá ngày {_dmy(moi['date'])} vừa thay đổi: {_tien(moi['price'])}/người lớn (trước đó {_tien(cu['price'])}). Mình cập nhật lại đơn cho bạn nhé.\n", f"The price for {_dmy(moi['date'])} has changed to {_tien(moi['price'])}/adult (previously {_tien(cu['price'])}). I have updated your booking.\n")
             + res["reply"]
         )
         return res
@@ -846,11 +864,11 @@ def _dong_y(session_key: str, st: dict, token: str = "") -> dict:
     _ket_thuc_luong(session_key, st)
     ma_don = str(booking.get("id") or "")
     dong = [
-        f"Mình đã đặt tour “{st['tour']['ten']}” cho bạn rồi ạ 🎉",
-        f"• Khởi hành: {_dmy(st['dot']['date'])}",
-        f"• Số khách: {st['adults'] + st['children'] + st['infants']} người",
-        "• Thanh toán: tại văn phòng",
-        "Đơn đang chờ xác nhận, bộ phận CSKH sẽ liên hệ với bạn sớm nhất. Bạn bấm nút bên dưới để xem trạng thái đơn nhé.",
+        tr(f"Mình đã đặt tour “{st['tour']['ten']}” cho bạn rồi ạ 🎉", f"I have booked tour “{st['tour']['ten']}” for you. 🎉"),
+        tr(f"• Khởi hành: {_dmy(st['dot']['date'])}", f"• Departure: {_dmy(st['dot']['date'])}"),
+        tr(f"• Số khách: {st['adults'] + st['children'] + st['infants']} người", f"• Guests: {st['adults'] + st['children'] + st['infants']}"),
+        tr("• Thanh toán: tại văn phòng", "• Payment: at our office"),
+        tr("Đơn đang chờ xác nhận, bộ phận CSKH sẽ liên hệ với bạn sớm nhất. Bạn bấm nút bên dưới để xem trạng thái đơn nhé.", "Your booking is pending confirmation. Our customer service team will contact you soon. Select the button below to view your booking status."),
     ]
     # Chỉ trả mã đơn, KHÔNG trả đường dẫn: app RN mở "/detailTour?id=", Zalo Mini App
     # mở "/booking-detail/:id" — đường dẫn là chuyện của từng app, API dùng chung
@@ -877,10 +895,10 @@ def _ghi_nhan_yeu_cau_web(session_key: str, st: dict) -> dict:
     a, c, i = st["adults"], st["children"], st["infants"]
     gia = float(st["dot"]["price"] or 0)
     res = _kq("\n".join([
-        f"Mình đã ghi nhận yêu cầu đặt tour “{st['tour']['ten']}” của bạn rồi ạ 🎉",
-        f"• Khởi hành: {_dmy(st['dot']['date'])}",
-        f"• Số khách: {a + c + i} người",
-        "Yêu cầu này CHƯA phải đơn đã giữ chỗ. Nhân viên CSKH sẽ gọi vào số điện thoại bạn đã để lại để xác nhận chỗ, giá và thanh toán.",
+        tr(f"Mình đã ghi nhận yêu cầu đặt tour “{st['tour']['ten']}” của bạn rồi ạ 🎉", f"I have received your request to book tour “{st['tour']['ten']}”. 🎉"),
+        tr(f"• Khởi hành: {_dmy(st['dot']['date'])}", f"• Departure: {_dmy(st['dot']['date'])}"),
+        tr(f"• Số khách: {a + c + i} người", f"• Guests: {a + c + i}"),
+        tr("Yêu cầu này CHƯA phải đơn đã giữ chỗ. Nhân viên CSKH sẽ gọi vào số điện thoại bạn đã để lại để xác nhận chỗ, giá và thanh toán.", "This is a booking request. Our customer service team will call your phone number to confirm availability, price and payment."),
     ]))
     res["_don"] = {
         "tourName": st["tour"]["ten"],
@@ -894,12 +912,12 @@ def _ghi_nhan_yeu_cau_web(session_key: str, st: dict) -> dict:
 def _khong_dong_y(session_key: str, st: dict) -> dict:
     st["step"] = "khong_dong_y"
     _ghi(session_key, st)
-    return _kq("Bạn muốn đổi phần nào ạ?", _nut_doi(khach_web(session_key)))
+    return _kq(tr("Bạn muốn đổi phần nào ạ?", "What would you like to change?"), _nut_doi(khach_web(session_key)))
 
 
 def _huy(session_key: str, st: dict | None = None) -> dict:
     _ket_thuc_luong(session_key, st or {})
-    return _kq("Mình đã huỷ việc đặt tour. Khi nào cần, bạn cứ nói “tôi muốn đặt tour…” là mình hỗ trợ tiếp nhé.")
+    return _kq(tr("Mình đã huỷ việc đặt tour. Khi nào cần, bạn cứ nói “tôi muốn đặt tour…” là mình hỗ trợ tiếp nhé.", "Your booking process has been cancelled. When you are ready, just tell me “I want to book a tour”."))
 
 
 # ---------------------------------------------------------------- điểm vào
@@ -915,7 +933,7 @@ def xu_ly(session_key: str, token: str, message: str, action: dict | None) -> di
             _ket_thuc_luong(session_key, st)
         except Exception:
             xoa_trang_thai(session_key)
-        return _kq("Mình bị lạc bước đặt tour một chút. Bạn nói lại “tôi muốn đặt tour…” để mình hỗ trợ từ đầu nhé.")
+        return _kq(tr("Mình bị lạc bước đặt tour một chút. Bạn nói lại “tôi muốn đặt tour…” để mình hỗ trợ từ đầu nhé.", "I lost the booking step. Please type “I want to book a tour” to start again."))
 
 
 def hoi_tour_khac(session_key: str, tours: list[dict]) -> bool:
@@ -942,27 +960,27 @@ def nhac_buoc_dang_do(session_key: str, tour_khac: bool = False) -> dict | None:
         if tour_khac and step != "chon_tour" and st.get("tour"):
             ten = st["tour"]["ten"]
             return _kq(
-                f"Bạn đang trong quá trình đặt tour “{ten}”. Bạn muốn làm gì tiếp ạ?",
+                tr(f"Bạn đang trong quá trình đặt tour “{ten}”. Bạn muốn làm gì tiếp ạ?", f"You have an unfinished booking for “{ten}”. What would you like to do next?"),
                 [
                     {"id": "dd:tu_van", "label": "Tiếp tục tư vấn tour mới"},
-                    {"id": "dd:tiep", "label": f"Tiếp tục đặt “{_ten_ngan(ten)}”"},
-                    {"id": "huy", "label": f"Huỷ đặt “{_ten_ngan(ten)}”"},
+                    {"id": "dd:tiep", "label": tr(f"Tiếp tục đặt “{_ten_ngan(ten)}”", f"Continue booking “{_ten_ngan(ten)}”")},
+                    {"id": "huy", "label": tr(f"Huỷ đặt “{_ten_ngan(ten)}”", f"Cancel booking “{_ten_ngan(ten)}”")},
                 ],
             )
         if step == "chon_tour":
-            return _kq("Bạn vẫn đang đặt tour dở, bạn gõ tên tour/điểm đến muốn đặt để mình hỗ trợ tiếp nhé.", [_NUT_HUY])
+            return _kq(tr("Bạn vẫn đang đặt tour dở, bạn gõ tên tour/điểm đến muốn đặt để mình hỗ trợ tiếp nhé.", "You have an unfinished booking. Please enter your preferred tour or destination."), [_NUT_HUY])
         ten = st["tour"]["ten"]
         if step == "chon_ngay":
-            return _kq(f"Bạn đang đặt dở tour “{ten}”, bạn chọn ngày khởi hành để mình đặt tiếp nhé.", _nut_ngay(st["dots"]))
+            return _kq(tr(f"Bạn đang đặt dở tour “{ten}”, bạn chọn ngày khởi hành để mình đặt tiếp nhé.", f"You have an unfinished booking for “{ten}”. Select a departure date to continue."), _nut_ngay(st["dots"]))
         if step == "so_nguoi":
-            return _kq(f"Bạn đang đặt dở tour “{ten}”. " + _CAU_HOI_SO_NGUOI, _nut_so_nguoi())
+            return _kq(tr(f"Bạn đang đặt dở tour “{ten}”. ", f"You have an unfinished booking for “{ten}”. ") + tr(_CAU_HOI_SO_NGUOI, "How many people are travelling? Choose 1–3 adults or Custom to enter adults and children. You can also type ‘2 adults 1 child’."), _nut_so_nguoi())
         if step == "chon_nguoi":
             nut, toi_da = _nut_than_nhan(st)
-            return _kq(f"Bạn đang đặt dở tour “{ten}”, bạn chọn người đi cùng bên dưới để mình đặt tiếp nhé.", nut, multi=True, toi_da=toi_da)
+            return _kq(tr(f"Bạn đang đặt dở tour “{ten}”, bạn chọn người đi cùng bên dưới để mình đặt tiếp nhé.", f"You have an unfinished booking for “{ten}”. Select your travel companions below."), nut, multi=True, toi_da=toi_da)
         if step == "xac_nhan":
-            return _kq(f"Đơn đặt tour “{ten}” của bạn vẫn đang chờ xác nhận, bạn bấm “Đồng ý” hoặc “Không đồng ý” giúp mình nhé.", list(_NUT_XAC_NHAN))
+            return _kq(tr(f"Đơn đặt tour “{ten}” của bạn vẫn đang chờ xác nhận, bạn bấm “Đồng ý” hoặc “Không đồng ý” giúp mình nhé.", f"Your booking for “{ten}” is pending confirmation. Please select Agree or Disagree."), list(_NUT_XAC_NHAN))
         if step == "khong_dong_y":
-            return _kq(f"Bạn đang sửa đơn đặt tour “{ten}”, bạn muốn đổi phần nào ạ?", _nut_doi(khach_web(session_key)))
+            return _kq(tr(f"Bạn đang sửa đơn đặt tour “{ten}”, bạn muốn đổi phần nào ạ?", f"You are editing the booking for “{ten}”. What would you like to change?"), _nut_doi(khach_web(session_key)))
     except Exception:
         pass
     return None
@@ -974,25 +992,28 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
 
     # ---- nút bấm
     if aid:
+        if aid == "huy" and not dang_chay and khach_web(session_key):
+            return {**_kq(tr("Phiên đặt tour đã hết hạn.", "Your booking session has expired.")), "_khong_ghi": True}
         if aid == "huy":
             return _huy(session_key, st)
         if not dang_chay and not aid.startswith("tour:"):
             # Nút của phiên không có thật (hết hạn, hoặc ai đó gọi API công khai): vẫn trả lời nhưng không ghi vào lịch sử.
-            return {**_kq("Phiên đặt tour đã hết hạn. Bạn nói lại “tôi muốn đặt tour…” để mình hỗ trợ nhé."), "_khong_ghi": True}
+            return {**_kq(tr("Phiên đặt tour đã hết hạn. Bạn nói lại “tôi muốn đặt tour…” để mình hỗ trợ nhé.", "Your booking session has expired. Please type “I want to book a tour” to start again.")), "_khong_ghi": True}
         if aid == "dd:tiep":
             # Khách chọn "Tiếp tục đặt tour cũ" sau khi xem tour khác: bỏ trạng thái tạm dừng, đưa về đúng bước đang dở.
             st.pop("tam_dung", None)
             _ghi(session_key, st)
-            return nhac_buoc_dang_do(session_key) or _kq("Mình tiếp tục đặt tour giúp bạn nhé.")
+            return nhac_buoc_dang_do(session_key) or _kq(tr("Mình tiếp tục đặt tour giúp bạn nhé.", "Let’s continue your booking."))
         if aid == "dd:tu_van":
             # Khách chọn "Tiếp tục tư vấn tour mới": giữ đơn đang dở nhưng tạm dừng, không nhắc lại mỗi câu hỏi.
             st["tam_dung"] = True
             _ghi(session_key, st)
             ten = (st.get("tour") or {}).get("ten", "")
             return _kq(
-                f"Dạ mình tiếp tục tư vấn tour mới cho bạn nhé, bạn cứ hỏi mình. Việc đặt tour “{ten}” mình vẫn giữ lại, "
-                "khi nào muốn đặt tiếp bạn bấm nút bên dưới hoặc nhắn “đặt tiếp” nhé.",
-                [{"id": "dd:tiep", "label": f"Tiếp tục đặt “{_ten_ngan(ten)}”"}, {"id": "huy", "label": f"Huỷ đặt “{_ten_ngan(ten)}”"}],
+                tr(f"Dạ mình tiếp tục tư vấn tour mới cho bạn nhé, bạn cứ hỏi mình. Việc đặt tour “{ten}” mình vẫn giữ lại, "
+                   "khi nào muốn đặt tiếp bạn bấm nút bên dưới hoặc nhắn “đặt tiếp” nhé.",
+                   f"Of course. Ask me about new tours, and I will keep your unfinished booking for “{ten}”. Select Continue booking when you are ready."),
+                [{"id": "dd:tiep", "label": tr(f"Tiếp tục đặt “{_ten_ngan(ten)}”", f"Continue booking “{_ten_ngan(ten)}”")}, {"id": "huy", "label": tr(f"Huỷ đặt “{_ten_ngan(ten)}”", f"Cancel booking “{_ten_ngan(ten)}”")}],
             )
         if aid.startswith("tour:"):
             return _chon_tour(session_key, st, aid[5:])
@@ -1009,13 +1030,15 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
                 return _chon_dot(session_key, st, dot)
             if st.get("dots"):
                 return _quay_lai_chon_ngay(session_key, st)
-            return _kq("Mình không tìm thấy ngày này. Bạn nói lại tên tour muốn đặt giúp mình nhé.", [_NUT_HUY])
+            return _kq(tr("Mình không tìm thấy ngày này. Bạn nói lại tên tour muốn đặt giúp mình nhé.", "I cannot find that date. Please provide the name of the tour you want to book."), [_NUT_HUY])
+        if aid == "sl:custom":
+            return _hoi_so_nguoi(session_key, st, tr("Bạn nhập số người lớn và trẻ em (ví dụ 2 người lớn 1 trẻ em) nhé.", "Enter the number of adults and children, for example, 2 adults 1 child."))
         if aid.startswith("sl:"):
             try:
                 a, c, i = (int(x) for x in aid[3:].split(","))
             except ValueError:
                 return None
-            return _chon_so_nguoi(session_key, st, token, a, c, i)
+            return _chon_so_nguoi(session_key, st, token, a, c, i, str(action.get("note") or ""))
         if aid.startswith("nguoi:"):
             chon = [] if aid == "nguoi:skip" else [v for v in values if any(r["id"] == v for r in st.get("rels", []))]
             toi_da = st["adults"] + st["children"] + st["infants"] - 1
@@ -1037,8 +1060,11 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
     if dang_chay and _muon_huy(message, st.get("step")):
         return _huy(session_key, st)
 
-    # Đang đặt dở mà muốn "đổi lịch khởi hành" / "đổi ngày": là đổi ngày của đơn này, không phải chuyển nhân viên.
     cau = _chuan(message)
+    # Ưu tiên câu hỏi tìm tour trước khi đọc ngày/số người của đơn đang dở.
+    if dang_chay and _HOI_TIM_TOUR.search(cau) and not hoi_dat_tour(message):
+        return None
+    # Đang đặt dở mà muốn "đổi lịch khởi hành" / "đổi ngày": là đổi ngày của đơn này, không phải chuyển nhân viên.
     if dang_chay and st.get("step") != "chon_tour" and "tour" in st and _DOI_NGAY.search(cau) and "da dat" not in cau and not _DA_DAT.search(cau):
         return _quay_lai_chon_ngay(session_key, st)
 
@@ -1093,12 +1119,12 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
         dot = _doan_ngay(message, st.get("dots", []), chi_ngay_ro=hoi)
         if dot:
             return _chon_dot(session_key, st, dot)
-        return None if hoi else _kq("Mình chưa hiểu ngày bạn chọn. Bạn bấm vào một ngày bên dưới nhé.", _nut_ngay(st.get("dots", [])))
+        return None if hoi else _kq(tr("Mình chưa hiểu ngày bạn chọn. Bạn bấm vào một ngày bên dưới nhé.", "I could not understand the date. Please select a departure date below."), _nut_ngay(st.get("dots", [])))
     if step == "so_nguoi":
         r = phan_tich_so_nguoi(message, can_don_vi=hoi)
         if r:
             return _chon_so_nguoi(session_key, st, token, *r)
-        return None if hoi else _hoi_so_nguoi(session_key, st, "Mình chưa đọc được số người.")
+        return None if hoi else _hoi_so_nguoi(session_key, st, tr("Mình chưa đọc được số người.", "I could not understand the number of guests."))
     if step == "chon_nguoi":
         if _BO_QUA_RO.search(nd):
             st["relative_ids"] = []
@@ -1122,7 +1148,7 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
             return _khong_dong_y(session_key, st)
         if _DONG_Y.search(nd):
             return _dong_y(session_key, st, token)
-        return _kq("Bạn bấm “Đồng ý” hoặc “Không đồng ý” giúp mình nhé.", list(_NUT_XAC_NHAN))
+        return _kq(tr("Bạn bấm “Đồng ý” hoặc “Không đồng ý” giúp mình nhé.", "Please select Agree or Disagree."), list(_NUT_XAC_NHAN))
     if step == "khong_dong_y":
         if "ngay" in nd:
             return _quay_lai_chon_ngay(session_key, st)
@@ -1171,15 +1197,15 @@ def _quay_lai_chon_ngay(session_key: str, st: dict) -> dict:
         return _chon_tour(session_key, st, st["tour"]["key"])  # chưa có ngày nào được chọn: lấy lại danh sách ngày
     if len(dots) <= 1:
         if "adults" not in st:
-            return _hoi_so_nguoi(session_key, st, "Tour này chỉ có một ngày khởi hành còn chỗ.")
+            return _hoi_so_nguoi(session_key, st, tr("Tour này chỉ có một ngày khởi hành còn chỗ.", "This tour has only one available departure date."))
         st["step"] = "xac_nhan"
         _ghi(session_key, st)
-        return _kq("Tour này chỉ có một ngày khởi hành còn chỗ nên mình chưa đổi được ngày. Bạn muốn giữ nguyên hay đổi phần khác ạ?", [
+        return _kq(tr("Tour này chỉ có một ngày khởi hành còn chỗ nên mình chưa đổi được ngày. Bạn muốn giữ nguyên hay đổi phần khác ạ?", "There is only one available departure date. Would you like to keep it or change other details?"), [
             {"id": "xn:dong_y", "label": "Giữ nguyên, đồng ý"},
             {"id": "doi:so_nguoi", "label": "Đổi số người"}] + [n for n in _nut_doi(khach_web(session_key)) if n["id"] == "doi:nguoi"] + [_NUT_HUY])
     st["step"] = "chon_ngay"
     _ghi(session_key, st)
-    return _kq("Bạn chọn ngày khởi hành khác nhé." + _ghi_chu_ngay(dots), _nut_ngay(dots))
+    return _kq(tr("Bạn chọn ngày khởi hành khác nhé.", "Please select another departure date.") + _ghi_chu_ngay(dots), _nut_ngay(dots))
 
 
 def _bat_dau_voi_ung_vien(session_key: str, st: dict, cands: list[dict], cau: str = "") -> dict:
@@ -1190,7 +1216,7 @@ def _bat_dau_voi_ung_vien(session_key: str, st: dict, cands: list[dict], cau: st
     st["step"] = "chon_tour"
     _ghi(session_key, st)
     return _kq(
-        "Mình thấy có vài tour phù hợp, bạn muốn đặt tour nào ạ?",
+        tr("Mình thấy có vài tour phù hợp, bạn muốn đặt tour nào ạ?", "I found several matching tours. Which one would you like to book?"),
         [{"id": f"tour:{c['key']}", "label": c["ten"][:60]} for c in cands[:5]] + [_NUT_HUY],
     )
 

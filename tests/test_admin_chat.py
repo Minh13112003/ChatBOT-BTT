@@ -80,6 +80,42 @@ class KhachApp(NenNoiAdmin):
         self.assertNotIn("_don", res)
         self.deal.assert_called_once_with("APP", "u1", {"tourName": "Đà Lạt", "guests": 2, "amount": 100, "orderCode": "bk-1"}, None)
 
+    def test_hi_hai_ngon_ngu_khong_goi_mau_tu_dong_va_luu_lich_su(self):
+        self.inbound.return_value = {"action": "AUTO_REPLY", "reply": "Mẫu chào tiếng Việt"}
+        with mock.patch.object(admin_chat, "ghi_lich_su") as lich:
+            res = self.gui("Hi!")
+        self.assertIn("Xin chào", res["reply"])
+        self.assertIn("Hello!", res["reply"])
+        self.inbound.assert_not_called()
+        self.gemini.assert_not_called()
+        self.assertEqual([t["loai"] for t in lich.call_args.args[3]], ["CUSTOMER", "BOT"])
+
+    def test_hi_khi_nhan_vien_dang_xu_ly_chi_luu_tin_khach(self):
+        self.updates.return_value = {"mode": "STAFF", "items": []}
+        with mock.patch.object(admin_chat, "ghi_lich_su") as lich:
+            res = self.gui("hi")
+        self.assertEqual(res["che_do"], "STAFF")
+        self.assertEqual(res["reply"], "")
+        self.assertEqual([t["loai"] for t in lich.call_args.args[3]], ["CUSTOMER"])
+
+    def test_app_dat_tour_tieng_anh_va_luu_y(self):
+        with mock.patch.object(main.dat_tour, "DUNG_THAN_NHAN", False):
+            self.gui("hi")
+            res = self.gui("I want to book a tour to Russia")
+            self.assertEqual(res["language"], "en")
+            self.bam("dot:N1")
+            with mock.patch.object(admin_chat, "ghi_lich_su") as lich:
+                res = self.client.post("/chat", json={"message": "", "conversation_id": self.conv,
+                    "action": {"id": "sl:2,1,0", "label": "2 adults, 1 child", "note": "Elderly traveller"}},
+                    headers={"Authorization": "Bearer token-gia"}).json()
+            self.assertIn("Here is your booking summary", res["reply"])
+            self.assertIn("Notes: Elderly traveller", res["reply"])
+            self.assertIn("2 adult(s), 1 child(ren)", res["reply"])
+            self.assertEqual(lich.call_args.args[3][0]["text"], "2 adults, 1 child\nLưu ý: Elderly traveller")
+            res = self.bam("xn:dong_y")
+            self.assertIn("I have booked tour", res["reply"])
+            self.assertEqual(self.don_phang()["infants"], 0)
+
     def test_cap_nhat_lan_dau_lay_moc_bay_gio_de_khong_doc_tin_cu(self):
         self.updates.return_value = {"mode": "STAFF", "items": []}
         res = self.client.get("/chat/updates", headers={"Authorization": "Bearer t"}).json()

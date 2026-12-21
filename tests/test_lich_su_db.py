@@ -157,12 +157,22 @@ class TinChiGhiLai(NenMock):
             self.gui(action="xn:dong_y")
         self.assertEqual(self.tin_da_ghi()[0], ("CUSTOMER", "[Khách bấm nút xn:dong_y]"))
 
-    def test_web_khong_ghi_nut_bam_de_tranh_nhet_du_lieu(self):
+    def test_web_khong_ghi_thao_tac_khong_hop_le(self):
         thiet_bi = str(uuid.uuid4())
         main._LUOT_THEO_IP.clear()
         self.client.post("/web/identify", json={"device_id": thiet_bi, "name": "Hoa", "phone": "0900000101"})
         self.client.post("/web/chat", json={"device_id": thiet_bi, "conversation_id": self.conv, "message": "", "action": {"id": "x", "label": "rác"}})
         self.assertEqual(self.tin_da_ghi(), [])
+
+    def test_web_ghi_nut_bam_hop_le_truoc_cau_tra_loi(self):
+        thiet_bi = str(uuid.uuid4())
+        main._LUOT_THEO_IP.clear()
+        self.client.post("/web/identify", json={"device_id": thiet_bi, "name": "Hoa", "phone": "0900000101"})
+        with mock.patch.object(main.dat_tour, "xu_ly", return_value={"reply": "Bạn chọn ngày", "tours": [], "goi_y": []}):
+            res = self.client.post("/web/chat", json={"device_id": thiet_bi, "conversation_id": self.conv, "message": "", "action": {"id": "tour:k-nga", "label": "Đặt tour Nga"}})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.tin_da_ghi(), [("CUSTOMER", "Đặt tour Nga"), ("BOT", "Bạn chọn ngày")])
+        self.assertEqual(res.json()["ma_tin"], self.ghi_tin.call_args_list[0].args[3][0]["ma_tin"])
 
     def test_qua_gioi_han_toc_do_thi_khong_luu(self):
         with mock.patch.object(main, "kiem_tra_rate_limit", return_value="Bạn thao tác hơi nhanh"):

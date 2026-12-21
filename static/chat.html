@@ -104,6 +104,13 @@
   .nut-chon-dat button.nut-dong-y:hover:not(:disabled) { background: #A8181C; border-color: #A8181C; }
   .nut-chon-dat button.nut-huy { color: #777; border-color: #ddd; }
   .nut-chon-dat button:disabled { opacity: .55; cursor: not-allowed; }
+  .form-so-nguoi { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #fff; border: 1px solid #e2e2e2; border-radius: 14px; min-width: 0; }
+  .form-so-nguoi label { display: flex; flex-direction: column; gap: 5px; color: #333; font-size: .83rem; font-weight: 600; }
+  .form-so-nguoi input, .form-so-nguoi textarea { width: 100%; box-sizing: border-box; border: 1px solid #ccc; border-radius: 8px; padding: 8px; font: inherit; color: #222; background: #fff; }
+  .form-so-nguoi textarea { resize: vertical; min-height: 64px; }
+  .form-so-nguoi .loi-so-nguoi { color: #c81e23; font-size: .8rem; }
+  .nut-chon-dat .nut-da-chon { background: #fff0f0; border-color: #c81e23; }
+
 
   .the-handoff { display: block; margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: #E8F5EA; border: 1px solid #B7E0BE; text-decoration: none; color: #1d5a2e; }
   .the-handoff .nhan-zalo { display: flex; align-items: center; gap: 6px; font-weight: 700; color: #0b5f2f; }
@@ -179,18 +186,18 @@
           <template v-if="!tin.dangGoChu">
             <div v-for="t in tin.tours" :key="t.id" class="the-tour">
               <a class="the-tour-link" :href="t.url" target="_blank" rel="noopener">
-                <b>{{ t.ten }}</b>{{ t.gia != null ? t.gia.toLocaleString('vi-VN') + 'đ' : 'Xem chi tiết' }}
-                <span v-if="t.so_ngay" class="so-ngay-dem">{{ t.so_ngay }} ngày {{ t.so_ngay - 1 }} đêm</span>
-                <span v-if="ngayKhoiHanhGanNhat(t)" class="ngay-khoi-hanh">{{ nhanNgayKhoiHanh(t, tin.tours) }} {{ ngayKhoiHanhGanNhat(t) }}</span>
-                <span v-if="nhanConCho(t)" class="con-cho" :class="t.so_cho_con <= 5 ? 'sap-het' : 'con-nhieu'">{{ nhanConCho(t) }}</span>
-                <span class="xem-web">Xem chi tiết trên website ›</span>
+                <b>{{ t.ten }}</b>{{ t.gia != null ? t.gia.toLocaleString(tin.language === 'en' ? 'en-US' : 'vi-VN') + nhan(tin, 'đ', ' VND') : nhan(tin, 'Xem chi tiết', 'View details') }}
+                <span v-if="t.so_ngay" class="so-ngay-dem">{{ t.so_ngay }} {{ nhan(tin, "ngày", "days") }} {{ t.so_ngay - 1 }} {{ nhan(tin, "đêm", "nights") }}</span>
+                <span v-if="ngayKhoiHanhGanNhat(t)" class="ngay-khoi-hanh">{{ nhanNgayKhoiHanh(t, tin.tours, tin) }} {{ ngayKhoiHanhGanNhat(t) }}</span>
+                <span v-if="nhanConCho(t, tin)" class="con-cho" :class="t.so_cho_con <= 5 ? 'sap-het' : 'con-nhieu'">{{ nhanConCho(t, tin) }}</span>
+                <span class="xem-web">{{ nhan(tin, "Xem chi tiết trên website ›", "View on website ›") }}</span>
               </a>
               <!-- Mỗi thẻ một nút đặt riêng: vào thẳng bước chọn ngày, không phải chọn lại tour (chủ dự án yêu cầu 2026-11-26) -->
               <div v-if="t.tour_key" class="nut-the-tour">
-                <button type="button" class="nut-dat" :disabled="dangChoPhanHoi" @click="datTour(t)">Đặt tour này</button>
+                <button type="button" class="nut-dat" :disabled="dangChoPhanHoi" @click="datTour(t, tin)">{{ nhan(tin, "Đặt tour này", "Book this tour") }}</button>
                 <!-- Tour đã được tư vấn rồi: đổi thành "Gặp nhân viên", không cho hỏi AI lại cùng câu (tốn token, lặp vô hạn) -->
-                <button v-if="daTuVan.includes(t.tour_key)" type="button" class="nut-hoi" :disabled="dangChoPhanHoi" @click="guiCauHoi('Gặp nhân viên')">Gặp nhân viên</button>
-                <button v-else type="button" class="nut-hoi" :disabled="dangChoPhanHoi" @click="hoiThemTour(t)">Tư vấn thêm</button>
+                <button v-if="daTuVan.includes(t.tour_key)" type="button" class="nut-hoi" :disabled="dangChoPhanHoi" @click="guiCauHoi(nhan(tin, 'Gặp nhân viên', 'Speak to staff'))">{{ nhan(tin, "Gặp nhân viên", "Speak to staff") }}</button>
+                <button v-else type="button" class="nut-hoi" :disabled="dangChoPhanHoi" @click="hoiThemTour(t, tin)">{{ nhan(tin, "Tư vấn thêm", "More information") }}</button>
               </div>
             </div>
             <div v-if="tin.goiY && tin.goiY.length" class="goi-y-nhanh">
@@ -204,10 +211,21 @@
             <div v-if="tin.choices && tin.choices.length" class="nut-chon-dat">
               <button
                 v-for="c in tin.choices" :key="c.id" type="button"
-                :class="{ 'nut-dong-y': c.id === 'xn:dong_y', 'nut-huy': c.id === 'huy' }"
+                :class="{ 'nut-dong-y': c.id === 'xn:dong_y', 'nut-huy': c.id === 'huy', 'nut-da-chon': tin.slChon === c.id }"
                 :disabled="dangChoPhanHoi || tin.daTraLoi || i !== danhSachTinNhan.length - 1"
-                @click="guiCauHoi(c.label, { id: c.id, label: c.label }, tin)"
+                @click="chonNutDat(tin, c)"
               >{{ c.label }}</button>
+              <form v-if="tin.slChon && !tin.daTraLoi && i === danhSachTinNhan.length - 1" class="form-so-nguoi" @submit.prevent="guiSoNguoi(tin)">
+                <template v-if="tin.slChon === 'sl:custom'">
+                  <label>{{ nhan(tin, "Người lớn", "Adults") }} <input v-model="tin.slNguoiLon" type="number" min="1" max="20" step="1" required inputmode="numeric"></label>
+                  <label>{{ nhan(tin, "Trẻ em", "Children") }} <input v-model="tin.slTreEm" type="number" min="0" max="19" step="1" placeholder="0" inputmode="numeric"></label>
+                </template>
+                <label>{{ nhan(tin, "Lưu ý (không bắt buộc)", "Notes (optional)") }}
+                  <textarea v-model="tin.slGhiChu" maxlength="300" rows="2" :placeholder="nhan(tin, 'Ví dụ: có người cao tuổi, bé sơ sinh...', 'E.g. elderly travellers, infants...')"></textarea>
+                </label>
+                <span v-if="tin.slLoi" class="loi-so-nguoi" role="alert">{{ tin.slLoi }}</span>
+                <button type="submit" class="nut-dong-y" :disabled="dangChoPhanHoi">{{ nhan(tin, "Tiếp tục", "Continue") }}</button>
+              </form>
             </div>
             <!-- Khách chấm câu trả lời: gom về bảng chat_trace để rà câu bot trả lời sai (python bao_cao_chat.py) -->
             <div v-if="tin.maLuot" class="danh-gia">
@@ -466,18 +484,18 @@ createApp({
     // (mỗi thẻ là 1 lượt khởi hành riêng, xem rag.py) -> mỗi thẻ chỉ có ĐÚNG
     // 1 ngày cụ thể của lượt đó, không còn là "gần nhất trong nhiều lựa
     // chọn" nữa -> đổi nhãn thành "Khởi hành:" cho đỡ gây hiểu lầm.
-    function nhanNgayKhoiHanh(tour, danhSachTours) {
+    function nhanNgayKhoiHanh(tour, danhSachTours, tin) {
       const soLanTrungTen = danhSachTours.filter((t) => t.ten === tour.ten).length;
-      return soLanTrungTen > 1 ? "Khởi hành:" : "Khởi hành gần nhất:";
+      return soLanTrungTen > 1 ? nhan(tin, "Khởi hành:", "Departure:") : nhan(tin, "Khởi hành gần nhất:", "Next departure:");
     }
 
     // Chỉ hiện nhãn chỗ còn khi backend có trả field này (tour cũ đồng bộ
     // trước khi thêm so_cho_con sẽ không có field -> undefined, ẩn nhãn thay
     // vì hiện "0 chỗ" sai sự thật).
-    function nhanConCho(tour) {
+    function nhanConCho(tour, tin) {
       if (tour.so_cho_con === undefined || tour.so_cho_con === null) return "";
       if (tour.so_cho_con <= 0) return "";
-      return tour.so_cho_con <= 5 ? `Chỉ còn ${tour.so_cho_con} chỗ!` : `Còn ${tour.so_cho_con} chỗ`;
+      return tour.so_cho_con <= 5 ? nhan(tin, `Chỉ còn ${tour.so_cho_con} chỗ!`, `Only ${tour.so_cho_con} seats left!`) : nhan(tin, `Còn ${tour.so_cho_con} chỗ`, `${tour.so_cho_con} seats left`);
     }
 
     async function cuonXuongDuoi() {
@@ -598,16 +616,17 @@ createApp({
     }
 
     // Nút trên từng thẻ tour: "Đặt tour này" gửi đúng mã tour (tour:<tour_key>) nên luồng đặt vào thẳng bước chọn ngày.
-    function datTour(t) {
-      const nhan = ("Đặt tour: " + t.ten).slice(0, 200);
-      guiCauHoi(nhan, { id: "tour:" + t.tour_key, label: nhan });
+    function nhan(tin, vi, en) { return tin && tin.language === "en" ? en : vi; }
+    function datTour(t, tin) {
+      const label = (nhan(tin, "Đặt tour: ", "Book tour: ") + t.ten).slice(0, 200);
+      guiCauHoi(label, { id: "tour:" + t.tour_key, label });
     }
-    function hoiThemTour(t) {
+    function hoiThemTour(t, tin) {
       if (!daTuVan.value.includes(t.tour_key)) {
         daTuVan.value = [...daTuVan.value, t.tour_key].slice(-100);
         ghiKho("bttai_da_tu_van", JSON.stringify(daTuVan.value));
       }
-      guiCauHoi(`Mình quan tâm tour “${t.ten}”, tư vấn thêm giúp mình`);
+      guiCauHoi(nhan(tin, `Mình quan tâm tour “${t.ten}”, tư vấn thêm giúp mình`, `I am interested in tour “${t.ten}”. Please tell me more.`));
     }
 
     // hanhDong: nút của luồng đặt tour ({ id, label }); tinCoNut: tin chứa nút, khoá lại để không bấm lại nút của bước cũ.
@@ -627,6 +646,30 @@ createApp({
         tin.danhGia = null;
         luuTin();
       }
+    }
+
+    function chonNutDat(tin, c) {
+      if (!c.id.startsWith("sl:")) {
+        guiCauHoi(c.label, { id: c.id, label: c.label }, tin);
+        return;
+      }
+      tin.slChon = c.id;
+      tin.slNguoiLon = c.id === "sl:custom" ? "" : Number(c.id.split(":")[1].split(",")[0]);
+      tin.slTreEm = "";
+      tin.slLoi = "";
+      cuonXuongDuoi();
+    }
+
+    function guiSoNguoi(tin) {
+      const a = Number(tin.slNguoiLon);
+      const c = Number(tin.slTreEm || 0);
+      if (!Number.isInteger(a) || !Number.isInteger(c) || a < 1 || c < 0 || a + c > 20) {
+        tin.slLoi = nhan(tin, "Bạn nhập ít nhất 1 người lớn, tổng số khách tối đa 20 người nhé.", "Enter at least 1 adult, up to 20 guests in total.");
+        return;
+      }
+      const ghiChu = (tin.slGhiChu || "").trim();
+      const label = nhan(tin, `${a} người lớn${c ? `, ${c} trẻ em` : ""}`, `${a} adult(s)${c ? `, ${c} child(ren)` : ""}`);
+      guiCauHoi(label + (ghiChu ? `\n${nhan(tin, "Lưu ý", "Notes")}: ${ghiChu}` : ""), { id: `sl:${a},${c},0`, label, note: ghiChu }, tin);
     }
 
     async function guiCauHoi(cauGoiY, hanhDong, tinCoNut) {
@@ -666,7 +709,7 @@ createApp({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             device_id: maThietBi, conversation_id: conversationId.value,
-            ...(hanhDong ? { message: "", action: { id: hanhDong.id, label: hanhDong.label } } : { message: cauHoi }),
+            ...(hanhDong ? { message: "", action: { id: hanhDong.id, label: hanhDong.label, ...(hanhDong.note ? { note: hanhDong.note } : {}) } } : { message: cauHoi }),
           }),
         });
 
@@ -688,7 +731,7 @@ createApp({
         // Nhân viên đang xử lý: bot im lặng, tin nhân viên đến qua hoiTinNhanVien().
         if (data.che_do === "STAFF" && !data.reply) return;
         dangChoPhanHoiTuServer.value = false; // tắt "đang suy nghĩ", chuyển sang gõ chữ
-        danhSachTinNhan.value.push({ vaiTro: "bot", noiDung: "", tours: data.tours, goiY: data.goi_y, choices: data.choices, handoff: data.handoff, maLuot: data.ma_luot, dangGoChu: true, luc: Date.now() });
+        danhSachTinNhan.value.push({ vaiTro: "bot", noiDung: "", tours: data.tours, goiY: data.goi_y, choices: data.choices, language: data.language, handoff: data.handoff, maLuot: data.ma_luot, dangGoChu: true, luc: Date.now() });
         // Lấy lại tham chiếu TỪ mảng reactive (không dùng object vừa tạo ở trên)
         // để chắc chắn Vue theo dõi đúng thay đổi khi gõ dần từng ký tự.
         const tin = danhSachTinNhan.value[danhSachTinNhan.value.length - 1];
@@ -703,7 +746,7 @@ createApp({
       }
     }
 
-    return { BIEU_CAM, daTuVan, danhGia, moChat, soChuaDoc, hienLoiChao, moKhungChat, dongKhungChat, laTinCuoiNhom, datTour, hoiThemTour, oChonTep, chonTep, danhSachTinNhan, cauHoiDangNhap, dangChoPhanHoi, dangChoPhanHoiTuServer, khungTinNhan, oNhap, tuGianONhap, moGoiY, cacCauGoiY, guiCauHoi, ngayKhoiHanhGanNhat, nhanNgayKhoiHanh, nhanConCho, daDinhDanh, tenKhach, sdtKhach, loiDinhDanh, dangGuiThongTin, guiThongTin };
+    return { BIEU_CAM, daTuVan, danhGia, moChat, soChuaDoc, hienLoiChao, moKhungChat, dongKhungChat, laTinCuoiNhom, datTour, hoiThemTour, oChonTep, chonTep, danhSachTinNhan, cauHoiDangNhap, dangChoPhanHoi, dangChoPhanHoiTuServer, khungTinNhan, oNhap, tuGianONhap, moGoiY, cacCauGoiY, guiCauHoi, nhan, chonNutDat, guiSoNguoi, ngayKhoiHanhGanNhat, nhanNgayKhoiHanh, nhanConCho, daDinhDanh, tenKhach, sdtKhach, loiDinhDanh, dangGuiThongTin, guiThongTin };
   },
 }).mount("#app");
 </script>

@@ -64,6 +64,24 @@ def co_noi_dung_nhay_cam(cau_hoi: str) -> bool:
         return True
 
     # Từ chỉ chặn khi câu đang gõ CÓ DẤU (hoặc cả tin nhắn chỉ có đúng từ đó) — xem TU_KHOA_CAM_CHI_KHI_CAU_CO_DAU.
-    if any(tu in tu_rieng for tu in TU_KHOA_CAM_CHI_KHI_CAU_CO_DAU):
-        return da_chuan_hoa_giu_dau != da_chuan_hoa or len(tu_rieng) == 1
-    return False
+    vi_tri = [i for i, tu in enumerate(tu_rieng) if tu in TU_KHOA_CAM_CHI_KHI_CAU_CO_DAU]
+    if not vi_tri:
+        return False
+    if len(tu_rieng) == 1:
+        return True
+    # "ngu đêm / ngu lại / ngu ở..." là "ngủ" gõ thiếu dấu (bug thật 2026-12: "...check in, ngu dem. 31/12...
+    # chiều đưa về cảng" gõ lẫn có dấu và không dấu, bị chặn là thô tục).
+    if all(i + 1 < len(tu_rieng) and chuan_hoa(tu_rieng[i + 1]) in _SAU_LA_NGU for i in vi_tri):
+        return False
+    return _go_co_dau(tu_rieng)
+
+
+_SAU_LA_NGU = {"dem", "lai", "nghi", "o", "tai", "trua", "ks", "khach", "homestay", "resort"}
+
+
+def _go_co_dau(tu_rieng: list[str]) -> bool:
+    """Khách gõ có dấu: ít nhất 1/4 số chữ có dấu. Bug thật 2026-12: "Truoc măt 30/12 bay qua Siem Riep check in, ngu dem"
+    gõ không dấu, lỡ một chữ "măt" có dấu, nên "ngu dem" (ngủ đêm) bị chặn là từ thô tục."""
+    chu = [tu for tu in tu_rieng if re.search(r"[a-zđà-ỹ]", tu)]
+    co_dau = [tu for tu in chu if chuan_hoa(tu) != tu]
+    return bool(chu) and len(co_dau) * 4 >= len(chu)

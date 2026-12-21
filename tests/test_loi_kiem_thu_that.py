@@ -16,6 +16,13 @@ class LocChoGiuChoCuaAI(unittest.TestCase):
                 out = llm_gemini.loc_dau_ra(raw)
                 self.assertNotIn("[", out)
 
+    def test_bo_json_tour_ai_chep_lai(self):
+        # Chấm 206 tin Facebook/Zalo 2026-12: khách nhận nguyên đoạn JSON dữ liệu tour.
+        for raw in ('Có tour Đài Loan Tết, bạn xem nhé.\n\n[\n  {\n    "tour_key": "abc",\n    "ten": "X"\n  }\n]',
+                    'Có tour Đài Loan Tết, bạn xem nhé.\n```json\n[\n  {\n    "ten": "X", "gia": 1\n  }\n]\n```'):
+            with self.subTest(raw=raw):
+                self.assertEqual(llm_gemini.loc_dau_ra(raw), "Có tour Đài Loan Tết, bạn xem nhé.")
+
     def test_khong_xoa_ngoac_vuong_binh_thuong(self):
         self.assertEqual(llm_gemini.loc_dau_ra("Giá [đã gồm VAT] là 5 triệu"), "Giá [đã gồm VAT] là 5 triệu")
 
