@@ -786,6 +786,8 @@ def trich_loai_hinh(cau_hoi: str) -> str | None:
         return "Nước Ngoài"
     if any(alias_khop(tu, cau_hoi_thuong) != -1 for tu in ("trong nước", "nội địa", "trong nuoc", "noi dia")):
         return "Trong Nước"
+    if re.search(r"\b(?:di|den|sang|chon) nuoc nao\b", bo_dau(unicodedata.normalize("NFC", cau_hoi).lower())):
+        return "Nước Ngoài"  # "tháng 3 nên đi nước nào?"
     return None
 
 
@@ -1079,6 +1081,30 @@ def diem_den_tu_lich_su(lich_su: list[dict] | None, ca_cau_tra_loi: bool = False
     return None
 
 
+# "Tết này đi đâu đẹp?", "tháng 3 nên đi nước nào": khách hỏi mở, không được giữ điểm đến của câu trước (test thật 24/12/2026).
+_MAU_HOI_NOI_BAT_KY = re.compile(
+    r"\bdi (?:choi |du lich )?(?:o )?dau\b|\b(?:di|den|toi|sang|choi|chon) (?:cho|noi|nuoc|diem den|dia diem|thanh pho) nao\b|\bo dau (?:dep|vui|hay)\b")
+
+
+def hoi_noi_bat_ky(cau_hoi: str) -> bool:
+    return _MAU_HOI_NOI_BAT_KY.search(bo_dau(unicodedata.normalize("NFC", cau_hoi).lower())) is not None
+
+
+def luot_cua_tour(tour_key: str, ma_luot: str = "", moi_ngay: bool = False) -> list[dict]:
+    """Lượt khởi hành còn hạn của ĐÚNG một tour (khách nói "tour đầu tiên", "tour đó"): đúng lượt đã hiện trên thẻ (`ma_luot`), không
+    còn thì lượt sớm nhất. `moi_ngay`: khách hỏi lịch khởi hành thì trả tối đa 3 lượt."""
+    cac = sorted((m for m in tat_ca_luot_con_han() if str(m.get("tour_key") or "") == tour_key), key=lambda m: m["ngay_khoi_hanh"])
+    if moi_ngay:
+        return cac[:3]
+    return [m for m in cac if ma_luot and str(m.get("id")) == ma_luot][:1] or cac[:1]
+
+
+def khong_phai_luot_gan_nhat(tour: dict) -> bool:
+    """Thẻ đang hiện một lượt muộn hơn lượt sớm nhất của tour (VD "tour rẻ nhất" lấy lượt rẻ nhất): không được ghi "Khởi hành gần nhất"."""
+    ngay_the = str(tour.get("ngay_khoi_hanh") or "")[:10]
+    return bool(ngay_the) and any(m["ten"] == tour.get("ten") and m["ngay_khoi_hanh"][:10] < ngay_the for m in tat_ca_luot_con_han())
+
+
 _MAU_THAM_CHIEU_TOUR = re.compile(r"(?<!\w)(tour|chuyến|chuyen)\s+(đó|do|này|nay|kia|ấy|ay)(?!\w)", re.IGNORECASE)
 
 
@@ -1219,8 +1245,13 @@ def nhieu_noi_hoac_nhieu_ngay(cau_hoi: str) -> bool:
 
 _MAU_DOANH_NGHIEP = re.compile(
     r"\b(company trip|team ?building|gala ?dinner|incentive|hoi nghi|hoi thao|doan cong ty|du lich cong ty|tour cong ty|"
-    r"di cong ty|to chuc cho cong ty|cong ty (?:em|minh|toi|anh|chi|tui))\b"
+    r"di cong ty|to chuc cho cong ty)\b"
 )
+_MAU_CONG_TY_XUNG_HO = re.compile(r"\bcong ty (?:em|minh|toi|anh|chi|tui)\b")
+# "Công ty mình địa chỉ ở đâu, hotline bao nhiêu?" là hỏi thông tin BenThanh Tourist, không phải khách đoàn (test thật 24/12/2026).
+_MAU_HOI_THONG_TIN_CONG_TY = re.compile(
+    r"\b(?:dia chi|van phong|chi nhanh|tru so|hotline|tong dai|so dien thoai|sdt|duong day nong|gio lam viec|mo cua|website|email|o dau)\b")
+_MAU_Y_DI_DOAN = re.compile(r"\b(?:doan|tour|du lich|di choi|to chuc|nhan vien|nguoi|khach|bao gia)\b")
 _MAU_SO_NGUOI = re.compile(r"\b(\d{2,3})\s*(?:nguoi|ng|khach|pax|thanh vien)\b")  # "30 ng" = 30 người (chat viết tắt)
 _MAU_VE_RIENG = re.compile(r"\b(?:ve may bay|ve mb|khach san|ks|mb)\b")
 _MAU_HANH_DONG_DAT = re.compile(r"\b(?:dat|mua|ban|book|dang ky|tu van|ho tro)\b")
@@ -1255,6 +1286,10 @@ def can_nhan_vien_som(cau_hoi: str, co_sdt: bool) -> str | None:
     if not co_sdt and (tim_sdt_viet_nam(cau_hoi) or tim_sdt_quoc_te(cau_hoi)):
         return "SDT"
     if _MAU_DOANH_NGHIEP.search(cau_khong_dau):
+        return "DOANH_NGHIEP"
+    if _MAU_CONG_TY_XUNG_HO.search(cau_khong_dau) and not (
+        _MAU_HOI_THONG_TIN_CONG_TY.search(cau_khong_dau) and not _MAU_Y_DI_DOAN.search(cau_khong_dau)
+    ):
         return "DOANH_NGHIEP"
     doan = re.search(r"\bdoan\b", cau_khong_dau) is not None
     if any(int(n) >= (15 if doan else 20) for n in _MAU_SO_NGUOI.findall(cau_khong_dau)):
@@ -1813,8 +1848,13 @@ def _tim_tour_chua_phan_nhom(
     # CÂU NỐI TIẾP: không nêu điểm đến nhưng thêm điều kiện ("dưới 10 triệu thôi", "tháng 12 có đi không") hoặc nói
     # "tour đó" -> hiểu là điểm đến khách vừa hỏi ở các câu trước.
     if lich_su and not (diem_den or bi_loai or loai_hinh or loc_ten or la_phu_dinh_diem_den):
-        if co_gia or thang_khoi_hanh or dieu_kien_so_ngay or bo_loc_ngay or _MAU_THAM_CHIEU_TOUR.search(cau_hoi_thuong):
-            diem_den = diem_den_tu_lich_su(lich_su, ca_cau_tra_loi=bool(_MAU_THAM_CHIEU_TOUR.search(cau_hoi_thuong)))
+        noi_tour_do = bool(_MAU_THAM_CHIEU_TOUR.search(cau_hoi_thuong))
+        if noi_tour_do or (
+            (co_gia or thang_khoi_hanh or dieu_kien_so_ngay or bo_loc_ngay) and not hoi_noi_bat_ky(cau_hoi)
+        ):
+            diem_den = diem_den_tu_lich_su(lich_su, ca_cau_tra_loi=noi_tour_do)
+            # Tour "Trung Quốc (Tết Âm Lịch)" có diem_den = "Thượng Hải": lọc cả theo tên tour, giống lúc khách nêu thẳng "tour Trung Quốc".
+            loc_ten = trich_tap_theo_ten(f"tour {diem_den}") if diem_den else None
     loc_bien = not (diem_den or loc_ten) and hoi_tour_bien(cau_hoi_thuong)
     co_dieu_kien_cung = bool(diem_den or bi_loai or loai_hinh or thang_khoi_hanh or dieu_kien_so_ngay or bo_loc_ngay or loc_ten or the_loai or loc_bien)
 
@@ -1937,7 +1977,7 @@ def _tim_tour_chua_phan_nhom(
     elif _MAU_RE_NHAT.search(cau_hoi_thuong) or _MAU_DAT_NHAT.search(cau_hoi_thuong):
         # "tour rẻ nhất" / "tour đắt nhất": sắp theo giá trên tập đã lọc, mỗi tour giữ lượt rẻ nhất (hoặc đắt nhất).
         re_nhat = bool(_MAU_RE_NHAT.search(cau_hoi_thuong))
-        moi_tour = [(min if re_nhat else max)(rs, key=lambda m: m["gia"]) for rs in _gom_theo_ten(tap).values()]
+        moi_tour = [(min if re_nhat else max)(sorted(rs, key=lambda m: m["ngay_khoi_hanh"]), key=lambda m: m["gia"]) for rs in _gom_theo_ten(tap).values()]
         return sorted(moi_tour, key=lambda m: m["gia"], reverse=not re_nhat)[:top_k]
     elif gia_giua is not None and _MAU_CAO_CAP.search(cau_hoi_thuong):
         # "tour cao cấp", "sang chảnh" (không kèm số) -> nửa giá cao của bảng giá, đắt trước.
@@ -1956,7 +1996,9 @@ def _tim_tour_chua_phan_nhom(
         # bị gì") — không được để vector search tự chọn có thể lẫn tour sai
         # điểm đến. Lấy TOÀN BỘ tour khớp điểm đến (không cắt top_k) để tầng
         # AI biết chính xác có bao nhiêu tour trùng điểm đến cần liệt kê.
-        tours = tap
+        # "tour Đà Lạt" (dữ liệu là tỉnh Lâm Đồng, có cả tour Đắk Nông): tour có đúng tên khách gọi đứng trước.
+        ten_goi = ten_goi_diem_den(cau_hoi, diem_den).lower() if diem_den else ""
+        tours = sorted(tap, key=lambda m: ten_goi not in m["ten"].lower())
         khong_cat_top_k = True
     elif not hoi_lien_quan_tour(cau_hoi, dieu_kien_cu_the=co_dieu_kien_cung):
         # Không có điều kiện cụ thể nào VÀ câu hỏi không nhắc từ khoá nào liên

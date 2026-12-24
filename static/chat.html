@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="vi">
 <head>
+<link rel="icon" href="data:,">
 <meta charset="utf-8">
 <title>bttAI — BenThanh Tourist</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -121,7 +122,7 @@
   .goi-y-tieu-de .mui-ten { transition: transform .15s; }
   .goi-y-tieu-de .mui-ten.dong { transform: rotate(-90deg); }
   .goi-y-danh-sach { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
-  .chip-goi-y { border: 1px solid #ddd; border-radius: 100px; padding: 7px 14px; font-size: .82rem; background: #fff; color: #333; cursor: pointer; }
+  .chip-goi-y { border: 1px solid #ddd; border-radius: 100px; min-height: 40px; padding: 7px 14px; font-size: .82rem; background: #fff; color: #333; cursor: pointer; }
   .chip-goi-y:hover { background: #FFF4F4; border-color: #E5252A; color: #C81E23; }
   .chip-goi-y:disabled { opacity: .5; cursor: not-allowed; }
 
@@ -158,7 +159,7 @@
     </button>
   </template>
 
-  <div v-else class="khung-chat" role="dialog" aria-label="Trò chuyện với bttAI" @keydown.esc="dongKhungChat">
+  <div v-else class="khung-chat" role="dialog" aria-label="Trò chuyện với bttAI">
     <div class="thanh-tieu-de">
       <div class="anh-dai-dien" aria-hidden="true"><span class="cham-xanh"></span></div>
       <div class="ten-tieu-de">
@@ -486,7 +487,7 @@ createApp({
     // chọn" nữa -> đổi nhãn thành "Khởi hành:" cho đỡ gây hiểu lầm.
     function nhanNgayKhoiHanh(tour, danhSachTours, tin) {
       const soLanTrungTen = danhSachTours.filter((t) => t.ten === tour.ten).length;
-      return soLanTrungTen > 1 ? nhan(tin, "Khởi hành:", "Departure:") : nhan(tin, "Khởi hành gần nhất:", "Next departure:");
+      return soLanTrungTen > 1 || tour.khong_gan_nhat ? nhan(tin, "Khởi hành:", "Departure:") : nhan(tin, "Khởi hành gần nhất:", "Next departure:");
     }
 
     // Chỉ hiện nhãn chỗ còn khi backend có trả field này (tour cũ đồng bộ
@@ -522,6 +523,10 @@ createApp({
       moChat.value = false;
       ghiKho("bttai_mo_chat", null);
     }
+    // Nghe trên cả trang: vừa tải lại thì con trỏ chưa nằm trong khung chat, Esc vẫn phải đóng được.
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape" && moChat.value) dongKhungChat(); });
+    // Bắt đầu trò chuyện thì thu gọn phần gợi ý cho khung tin nhắn rộng hơn.
+    watch(() => danhSachTinNhan.value.length, (moi, cu) => { if (cu <= 2 && moi > 2) moGoiY.value = false; });
     // Nhúng trong website khác: báo widget.js đổi kích thước iframe theo trạng thái (nút tròn / lời chào / khung mở).
     if (window.BTT_NHUNG) {
       const baoKichThuoc = () => window.parent.postMessage({ bttai: true, trangThai: moChat.value ? "mo" : hienLoiChao.value ? "loi_chao" : "dong" }, "*");

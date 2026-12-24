@@ -48,7 +48,9 @@ class TimTourTheoDiemDen(unittest.TestCase):
             with self.subTest(alias=alias):
                 tours = rag.tim_tour_lien_quan(f"tour {alias} có không")
                 self.assertTrue(tours, f"'{alias}' không ra tour nào")
-                self.assertIn(dich, {t["diem_den"] for t in tours})
+                # Website có thêm điểm đến trùng đúng tên khách gọi ("Đồng Tháp") thì ra tour nơi đó mới là đúng.
+                dung = {dich} | {m["diem_den"] for m in rag.tat_ca_luot_con_han() if m["diem_den"].lower() == alias}
+                self.assertTrue(dung & {t["diem_den"] for t in tours}, alias)
 
     def test_ten_goi_pho_bien(self):
         mong = {

@@ -16,6 +16,7 @@ thông tin hành khách, họ tên / email / SĐT lấy sẵn từ tài khoản 
 """
 import json
 import re
+import unicodedata
 from datetime import date, datetime
 
 import httpx
@@ -98,12 +99,18 @@ def _ket_thuc_luong(session_key: str, st: dict):
 _SO_TOUR_GAN_NHAT_TOI_DA = 30
 
 
-def ghi_tour_gan_nhat(session_key: str, tours: list[dict]):
-    """Nhớ các tour vừa gợi ý để câu "đặt tour này" hiểu được. Không đụng vào luồng đang chạy."""
+def ghi_tour_gan_nhat(session_key: str, tours: list[dict], giu_danh_sach: bool = False):
+    """Nhớ các tour vừa gợi ý để câu "đặt tour này" hiểu được. Không đụng vào luồng đang chạy.
+    `giu_danh_sach`: khách vừa hỏi riêng "tour đầu tiên" thì vẫn nhớ cả danh sách, để hỏi tiếp "tour thứ hai" được."""
     if not tours:
         return
     st = _doc(session_key) or {"step": None}
-    st["last_tours"] = [{"key": str(t["tour_key"]), "ten": str(t.get("ten") or "")} for t in tours if t.get("tour_key")][:_SO_TOUR_GAN_NHAT_TOI_DA]
+    if giu_danh_sach:
+        st["ds_tour"] = st.get("ds_tour") or st.get("last_tours") or []
+    else:
+        st.pop("ds_tour", None)
+    st["last_tours"] = [{"key": str(t["tour_key"]), "ten": str(t.get("ten") or ""), "luot": str(t.get("id") or "")}
+                        for t in tours if t.get("tour_key")][:_SO_TOUR_GAN_NHAT_TOI_DA]
     _ghi(session_key, st)
 
 
@@ -210,7 +217,19 @@ def _chi_hoi_khong_dat(message: str, nd: str) -> bool:
     return False
 
 
+_TEN_TOUR_TRONG_NGOAC = re.compile(r"[“\"«][^“”\"«»]{6,}[”\"»]")
+_CHU_DAT_LA_DIA_DANH = re.compile(r"(?<!\w)đất(?!\w)|\bcau dat\b", re.IGNORECASE)
+
+
+def _bo_ten_rieng(message: str) -> str:
+    """Bỏ tên tour trong ngoặc kép và chữ "đất" trước khi dò ý muốn đặt. Bug thật 24/12/2026: nút "Tư vấn thêm" của tour
+    "… Cầu Đất …" bỏ dấu thành "dat" nên mở nhầm luồng đặt tour."""
+    cau = _TEN_TOUR_TRONG_NGOAC.sub(" ", unicodedata.normalize("NFC", message))
+    return _CHU_DAT_LA_DIA_DANH.sub(" ", cau)
+
+
 def hoi_dat_tour(message: str) -> bool:
+    message = _bo_ten_rieng(message)
     nd = _nd(message)
     if "tour" in nd:
         if not (_DAT.search(nd) or _LAY_TOUR.search(nd)):
@@ -233,7 +252,7 @@ _QUEN_DANG_KY = re.compile(r"\bquen (dang|book|chot|giu)\b")
 def muon_dang_ky(message: str) -> bool:
     """Khách nói muốn đăng ký / book / giữ chỗ / chốt dù không có chữ "tour" ("nếu phù hợp thì hôm nay chị đăng ký luôn"). Dùng cho
     Zalo/Facebook để báo nhân viên; không tính câu hỏi chính sách, chuyện đã đặt, chưa muốn đặt, hay "quên đăng ký"."""
-    nd = _nd(message)
+    nd = _nd(_bo_ten_rieng(message))
     if not _DANG_KY_LUON.search(nd):
         return False
     return not (_DA_DAT.search(nd) or _CHUA_MUON_DAT.search(nd) or _HOI_CHINH_SACH.search(nd) or _QUEN_DANG_KY.search(nd) or _VE_KHAC.search(nd))
@@ -569,14 +588,55 @@ def _thu_tu(nd: str, so_tour: int) -> int | None:
     return n if 1 <= n <= so_tour else None
 
 
+# Khi tư vấn, số thứ tự phải đi liền chữ "tour / cái / chuyến": "lần đầu tiên đi nước ngoài", "khởi hành thứ hai" không phải chọn tour.
+_THU_TU_KHI_TU_VAN = re.compile(
+    r"\b(?:tour|cai|chuyen|lua chon|phuong an)\s+(?:dau tien|dau(?= (?:gia|co|di|bao|khoi|thi)\b)|cuoi(?: cung)?(?! (?:nam|tuan|thang))|"
+    r"(?:thu|so)\s*(?:\d|" + "|".join(_THU_TU_CHU) + r"))(?!\d)(?:\b|$)")
+_THU_TU_TIENG_ANH = re.compile(r"\b(first|second|third|fourth|last) (?:tour|one|option)\b")
+_SO_TIENG_ANH = {"first": "dau tien", "second": "thu 2", "third": "thu 3", "fourth": "thu 4", "last": "cuoi cung"}
+
+
+def tour_khach_chi(session_key: str, message: str) -> tuple[list[dict], bool]:
+    """Khách đang TƯ VẤN mà chỉ vào thẻ vừa hiện: "tour đầu tiên giá bao nhiêu", "tour thứ hai đi mấy ngày", hoặc "tour đó" khi đang
+    hiện một hai thẻ. Trả (tour được chỉ, có phải khách chọn đích danh một thẻ không); ([], False) nếu câu không chỉ vào thẻ nào."""
+    st = _doc(session_key) or {}
+    last = st.get("last_tours") or []
+    ds = st.get("ds_tour") or last
+    # Nút "Tư vấn thêm" gửi kèm đúng tên tour trong ngoặc kép: chỉ nói về tour đó, không kèm các tour khác cùng điểm đến.
+    if trong_ngoac := _TEN_TOUR_TRONG_NGOAC.search(unicodedata.normalize("NFC", message)):
+        ten = _chuan(trong_ngoac.group(0))
+        dung = [t for t in [*last, *ds] if _chuan(t["ten"]) == ten][:1]
+        return dung, bool(dung)
+    nd = _chuan(message)
+    if ds:
+        if m := _THU_TU_KHI_TU_VAN.search(nd):
+            cum = "dau tien" if re.search(r"\bdau$", m.group(0)) else m.group(0)
+            n = _thu_tu(cum, len(ds))
+        elif m := _THU_TU_TIENG_ANH.search(nd):
+            n = _thu_tu(_SO_TIENG_ANH[m.group(1)], len(ds))
+        else:
+            n = None
+        if n:
+            return [ds[n - 1]], True
+    if 1 <= len(last) <= 2 and re.search(r"\b(tour|chuyen) (nay|do|kia|ay)\b", nd) and not rag.trich_diem_den(message):
+        return last, False
+    return [], False
+
+
+def tour_vua_goi_y(session_key: str) -> list[dict]:
+    """Các thẻ tour vừa hiện, để câu hỏi chính sách không nêu tour ("giá đã bao gồm những gì?") được trả lời theo đúng tour đang bàn."""
+    return (_doc(session_key) or {}).get("last_tours") or []
+
+
 def _tim_ung_vien(message: str, st: dict) -> list[dict]:
     """Trả về các tour (đã loại trùng) khớp câu nói. Rỗng = chưa rõ tour nào."""
     nd = _chuan(message)
     last = st.get("last_tours") or []
-    if last:
-        n = _thu_tu(nd, len(last))
+    ds = st.get("ds_tour") or last
+    if ds:
+        n = _thu_tu(nd, len(ds))
         if n:
-            return [last[n - 1]]
+            return [ds[n - 1]]
     theo_cau = tim_tour_theo_cau(message)
     if last and _CHI_TOUR_VUA_GOI_Y.search(nd):
         if not theo_cau:
@@ -948,6 +1008,14 @@ def _ten_ngan(ten: str, toi_da: int = 34) -> str:
     return ten if len(ten) <= toi_da else ten[: toi_da - 1].rstrip() + "…"
 
 
+def _dat_tiep(session_key: str) -> dict | None:
+    """Khách chọn đặt tiếp đơn đang dở. Đang ở bước xác nhận thì hiện lại cả bảng tóm tắt để khách thấy mình đồng ý với gì."""
+    st = _doc(session_key) or {}
+    if st.get("step") == "xac_nhan" and "dot" in st and "adults" in st:
+        return _tom_tat(session_key, st)
+    return nhac_buoc_dang_do(session_key)
+
+
 def nhac_buoc_dang_do(session_key: str, tour_khac: bool = False) -> dict | None:
     """Khách hỏi câu khác giữa luồng (chat thường đã trả lời): lời nhắc ngắn + các nút của bước đang dở để khách đặt tiếp.
     `tour_khac` (khách đang xem tour khác với tour đang đặt): hỏi khách chọn 3 hướng: tư vấn tour mới / đặt tiếp tour cũ / huỷ.
@@ -1003,7 +1071,7 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
             # Khách chọn "Tiếp tục đặt tour cũ" sau khi xem tour khác: bỏ trạng thái tạm dừng, đưa về đúng bước đang dở.
             st.pop("tam_dung", None)
             _ghi(session_key, st)
-            return nhac_buoc_dang_do(session_key) or _kq(tr("Mình tiếp tục đặt tour giúp bạn nhé.", "Let’s continue your booking."))
+            return _dat_tiep(session_key) or _kq(tr("Mình tiếp tục đặt tour giúp bạn nhé.", "Let’s continue your booking."))
         if aid == "dd:tu_van":
             # Khách chọn "Tiếp tục tư vấn tour mới": giữ đơn đang dở nhưng tạm dừng, không nhắc lại mỗi câu hỏi.
             st["tam_dung"] = True
@@ -1073,7 +1141,7 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
         if _QUAY_LAI.match(cau):
             return _lui_mot_buoc(session_key, st)
         if _DOI_TOUR.search(cau) and not _la_cau_hoi(message):
-            moi = {"last_tours": st.get("last_tours", []), "step": None}
+            moi = {"last_tours": st.get("last_tours", []), "ds_tour": st.get("ds_tour", []), "step": None}
             cands = _tim_ung_vien(message, moi)
             return _bat_dau_voi_ung_vien(session_key, moi, cands) if cands else _hoi_chon_tour(session_key, moi, [], message)
         if _LAM_LAI.search(cau) and not tim_tour_theo_cau(message):
@@ -1093,7 +1161,7 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
         elif not dang_chay or cands or st.get("step") == "chon_tour" or st.get("tam_dung"):
             # Đang tạm dừng (khách chọn "tiếp tục tư vấn tour mới"): "đặt tour này" là nói về tour vừa tư vấn, mở luồng đặt mới.
             # Bắt đầu mới (hoặc đổi sang tour khác giữa chừng): giữ lại danh sách tour vừa gợi ý, bỏ phần còn lại.
-            moi = {"last_tours": st.get("last_tours", []), "step": None}
+            moi = {"last_tours": st.get("last_tours", []), "ds_tour": st.get("ds_tour", []), "step": None}
             return _bat_dau_voi_ung_vien(session_key, moi, cands, message)
 
     if not dang_chay:
@@ -1104,7 +1172,7 @@ def _xu_ly(session_key: str, token: str, message: str, action: dict | None, st: 
         if _DAT_TIEP.search(cau):
             st.pop("tam_dung", None)
             _ghi(session_key, st)
-            return nhac_buoc_dang_do(session_key)
+            return _dat_tiep(session_key)
         return None
 
     # Khách HỎI câu khác giữa luồng (vd "visa có khó không?") mà bước đang dở không đọc ra câu trả lời hợp lệ nào
