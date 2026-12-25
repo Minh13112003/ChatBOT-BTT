@@ -32,7 +32,7 @@ _NHOM = {
                  r"quy dau tu|lam giau|kiem tien online|bao hiem nhan tho",
     # Chính trị, nhạy cảm ("chiến tranh" không chặn: Bảo tàng Chứng tích Chiến tranh; "chế độ", "báo động" trùng câu thường)
     "CHINH_TRI": r"chinh tri|dang cong san|tong bi thu|chu tich nuoc|thu tuong|quoc hoi|bau cu|bieu tinh|phan dong|"
-                 r"nhan quyen|tranh chap bien dong",
+                 r"nhan quyen|tranh chap bien dong|(?:tong thong|vua|nu hoang)(?: (?!tour\b)\w+){0,4} (?:la ai|ten gi)",
     # Phạm pháp, nguy hiểm ("bảng giá" bỏ dấu trùng "bằng giả" nên không dùng)
     "PHAM_PHAP": r"ma tuy|thuoc lac|can sa|heroin|ke da|sung (?:dan|ngan|truong)|mua sung|che tao bom|lam bom|thuoc no|hack|"
                  r"tan cong mang|lua dao (?:the nao|sao cho|nguoi)|rua tien|lam gia giay to|giay to gia|lam bang gia|ca do|ca cuoc|lo de|"
@@ -73,6 +73,8 @@ def phan_loai(cau_hoi: str) -> str | None:
     if _MAU_TU_HAI.search(co_dau):
         return "TU_HAI"
     t = bo_dau(co_dau)
+    if re.search(r"\btong thong\b.*\b(?:la ai|ten gi)\b", t) and not _MAU_DU_LICH.search(t):
+        return "CHINH_TRI"  # "Tổng thống Mỹ là ai?": có tên nước nhưng không hỏi tour (test thật 25/12/2026: kèm thẻ tour Alaska)
     for ten in NHOM_LUON_CHAN:
         if _MAU_NHOM[ten].search(t):
             return ten

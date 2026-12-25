@@ -79,7 +79,7 @@ class TimTour(unittest.TestCase):
         self.assertTrue(rag.hoi_noi_bat_ky("tháng 3 nên đi nước nào"))
 
     def test_tour_da_lat_dung_truoc(self):
-        self.assertEqual([t["tour_key"] for t in rag.tim_tour_lien_quan("Tour Đà Lạt")], ["ke", "kd"])
+        self.assertEqual([t["tour_key"] for t in rag.tim_tour_lien_quan("Tour Đà Lạt")], ["ke"])  # 25/12: bỏ hẳn tour cùng tỉnh không đi Đà Lạt
 
     def test_the_khong_phai_luot_gan_nhat(self):
         self.assertTrue(rag.khong_phai_luot_gan_nhat(main.chuan_hoa_the_tour(KHO[1])))

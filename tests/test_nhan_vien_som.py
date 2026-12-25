@@ -181,7 +181,7 @@ class ZaloFacebook(NenNoiAdmin):
 
     def test_kenh_app_khong_co_ghi_chu_kenh(self):
         self.assertIsNone(main.ghi_chu_kenh("APP", {"name": "An"}))
-        self.assertIsNone(main.ghi_chu_kenh("WEB", {"name": "An"}))
+        self.assertIn("không nhắc tới app", main.ghi_chu_kenh("WEB", {"name": "An"}))
 
     def test_so_kem_cau_hoi_ai_van_tra_loi_va_noi_cau_bao_nhan_vien(self):
         self.inbound.return_value = {"conversationId": "c1", "action": "CONTACT", "reply": "Mình đã báo nhân viên."}

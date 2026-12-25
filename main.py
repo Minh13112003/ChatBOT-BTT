@@ -100,6 +100,42 @@ def tra_loi_khong_co_trong_tam_gia(goi_y: dict, cau_hoi: str) -> str:
     return cau + ". Bạn tham khảo ở thẻ tour bên dưới nhé, hoặc cho mình biết mức giá khác để mình tìm thêm."
 
 
+_MAU_CHAO_LAI = re.compile(r"^\s*(?:dạ,?\s+)?(?:xin\s+)?chào\s+(?:bạn|anh/chị|anh chị|anh|chị|quý khách)(?:\s+ạ)?\s*[,!.]\s*", re.IGNORECASE)
+_MAU_GAP_NV = re.compile(r"[\"“'‘]?gặp nhân viên[\"”'’]?", re.IGNORECASE)
+
+
+def chuot_cau_ai(reply: str | None, da_tro_chuyen: bool) -> str | None:
+    """Sửa câu chữ AI hay lặp: chào lại giữa cuộc trò chuyện; bảo khách nói tiếng Anh gõ câu tiếng Việt "Gặp nhân viên"."""
+    if not reply:
+        return reply
+    if da_tro_chuyen:
+        con_lai = _MAU_CHAO_LAI.sub("", reply, count=1)
+        if con_lai.strip():
+            reply = con_lai if con_lai == reply else con_lai[:1].upper() + con_lai[1:]
+    return _MAU_GAP_NV.sub("“Speak to staff”", reply) if ngon_ngu.en() else reply
+
+
+_MAU_CHI_CO_MOT = re.compile(r"chỉ\s+(?:đang\s+|còn\s+)?(?:có|bao gồm|hiển thị|gồm)\s+(?:duy nhất\s+)?(?:1|một|thông tin)(?!\w)|do nhầm lẫn|only (?:one|1) tour", re.IGNORECASE)
+
+
+def bo_cau_chi_co_mot_tour(reply: str | None) -> str | None:
+    """Khách hỏi "tour thứ hai" thì AI chỉ nhận dữ liệu tour đó nên hay nói "hiện chỉ có 1 tour". Bỏ mệnh đề / câu đó; bỏ hết thì giữ nguyên."""
+    dong_moi = []
+    for dong in (reply or "").split("\n"):
+        cau = re.split(r"(?<=[.!?])\s+(?=[^\d\s])", dong)
+        giu = []
+        for c in cau:
+            if _MAU_CHI_CO_MOT.search(c):
+                duoi = re.split(r",\s*(?:đó là|là)\s+", c, maxsplit=1)  # "chỉ có 1 tour, đó là tour X đi 7 ngày": giữ phần sau
+                if len(duoi) < 2:
+                    continue
+                c = duoi[1][:1].upper() + duoi[1][1:]
+            giu.append(c)
+        if giu or not dong.strip():
+            dong_moi.append(" ".join(giu))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(dong_moi)).strip() or reply
+
+
 _MAU_CAU_XIN_SO = re.compile(r"để lại số|cho em xin số|cho mình xin số|(?:nhận được|ghi nhận)(?: thông tin)? số", re.IGNORECASE)
 
 
@@ -462,7 +498,18 @@ TRA_LOI_NHAN_VIEN_EN = {
 KENH_MANG_XA_HOI = ("ZALO", "FACEBOOK")
 
 
+TRA_LOI_CACH_DAT_TOUR_WEB = (
+    "Bạn đặt tour ngay trong khung chat này nhé, theo một trong hai cách:\n"
+    "- Bấm nút “Đặt tour này” trên thẻ tour bạn thích.\n"
+    "- Nhắn tên tour hoặc điểm đến muốn đi (ví dụ “Tôi muốn đặt tour Đà Lạt”), mình sẽ hướng dẫn từng bước.\n\n"
+    "Nhân viên sẽ gọi lại để xác nhận chỗ và giá. Nếu cần hỗ trợ thêm, bạn gọi hotline 1900 6668 nhé."
+)
+
+
 def ghi_chu_kenh(kenh: str, khach: dict | None) -> str | None:
+    if kenh == "WEB":
+        return ("Khách đang chat trên WEBSITE, không có ứng dụng: không nhắc tới app, mục Voucher hay tab Du lịch. Muốn đặt tour thì khách bấm nút "
+                "“Đặt tour này” trên thẻ tour hoặc nhắn “tôi muốn đặt tour …” ngay tại đây.")
     if kenh not in KENH_MANG_XA_HOI:
         return None
     ten_kenh = "Zalo" if kenh == "ZALO" else "Facebook"
@@ -1171,9 +1218,19 @@ def _xu_ly_chat_noi_bo(
         goi_y_gan_dung: dict = {}
         # "Tour đầu tiên giá bao nhiêu?", "tour đó đi mấy ngày?": lấy đúng thẻ khách chỉ, không tìm lại (test thật 24/12/2026: ra tour khác hẳn).
         tour_chi, chi_theo_thu_tu = dat_tour.tour_khach_chi(session_key, req.message)
+        # "Khách sạn mấy sao?", "giá sao" ngay sau khi xem tour: nói về các tour đang bàn, không tìm lại (test thật 25/12/2026: đang bàn tour
+        # Nhật thì hiện thẻ Singapore, Phú Quốc, Dubai).
+        dang_xem = [] if tour_chi else dat_tour.tour_vua_goi_y(session_key)
+        hoi_tiep_dac_diem = bool(dang_xem) and _rag.hoi_dac_diem_tour_dang_xem(req.message)
+        if hoi_tiep_dac_diem:
+            tour_chi = dang_xem[:5]
+        tuong_tu = _rag.tour_tuong_tu(dang_xem[0]["key"]) if dang_xem and _rag.hoi_tuong_tu(req.message) else []
+        thoi_gian_sai = _rag.thoi_gian_khong_ton_tai(req.message)
         luot_chi = [l for t in tour_chi for l in _rag.luot_cua_tour(t["key"], t.get("luot", ""), _rag.hoi_ve_ngay_khoi_hanh(req.message))]
-        tours_raw = luot_chi or tim_tour_lien_quan(req.message, lich_su=ngon_ngu.lich_su_rag(lich_su) if ngon_ngu.en() else lich_su, goi_y_gia=goi_y_gia, goi_y_gan_dung=goi_y_gan_dung)
-        if (not tours_raw and not goi_y_gia and not goi_y_gan_dung and chinh_sach_tour.hoi_chinh_sach(req.message)
+        tours_raw = [] if thoi_gian_sai else luot_chi or tuong_tu or tim_tour_lien_quan(req.message, lich_su=ngon_ngu.lich_su_rag(lich_su) if ngon_ngu.en() else lich_su, goi_y_gia=goi_y_gia, goi_y_gan_dung=goi_y_gan_dung)
+        if thoi_gian_sai:
+            luot_chi = []
+        if (not tours_raw and not thoi_gian_sai and not goi_y_gia and not goi_y_gan_dung and chinh_sach_tour.hoi_chinh_sach(req.message)
                 and not trich_diem_den(req.message) and not _rag.trich_loai_hinh(req.message) and not dia_danh_khong_co_tour(req.message)):
             # "Huỷ tour mất phí bao nhiêu?", "giá đã bao gồm những gì?" ngay sau khi xem tour: trả lời theo tour đang bàn.
             luot_chi = [l for t in dat_tour.tour_vua_goi_y(session_key)[:chinh_sach_tour.SO_TOUR_TOI_DA]
@@ -1210,7 +1267,11 @@ def _xu_ly_chat_noi_bo(
         try:
             # Không có tour trong tầm giá / nơi không có tour: trả lời viết sẵn (không để AI hỏi vòng vo hay bịa giá).
             nhanh = "ai"
-            if goi_y_gia:
+            if thoi_gian_sai:
+                nhanh = "viet_san_ngay_sai"
+                reply = tr(f"Lịch không có {thoi_gian_sai} bạn ơi. Bạn cho mình biết lại ngày hoặc tháng muốn đi, mình tìm tour phù hợp ngay nhé.",
+                           "That date does not exist on the calendar. Please tell me the correct date or month, and I will find suitable tours.")
+            elif goi_y_gia:
                 nhanh = "viet_san_gia"
                 reply = tra_loi_khong_co_trong_tam_gia(goi_y_gia, req.message)
                 tours = [chuan_hoa_the_tour(t) for t in goi_y_gia["tours"]]  # thẻ theo đúng thứ tự câu trả lời nêu
@@ -1224,17 +1285,41 @@ def _xu_ly_chat_noi_bo(
             elif hoi_cach_dat_tour(req.message) and not mang_xa_hoi:
                 # Câu viết sẵn dẫn về app, không gọi AI (AI hay bảo khách nhắn "gặp nhân viên" để đặt).
                 nhanh = "viet_san_cach_dat"
-                reply = tr(TRA_LOI_CACH_DAT_TOUR, "You can book a tour in this chat. Tell me the tour or destination you want to book, for example ‘I want to book a tour to Japan’, and I will guide you step by step. You can also book directly in the Travel tab of the app. For assistance, call 1900 6668.")
+                reply = tr(TRA_LOI_CACH_DAT_TOUR_WEB if kenh == "WEB" else TRA_LOI_CACH_DAT_TOUR, "You can book a tour in this chat. Tell me the tour or destination you want to book, for example ‘I want to book a tour to Japan’, and I will guide you step by step. " + ("You can also press the booking button on any tour card." if kenh == "WEB" else "You can also book directly in the Travel tab of the app.") + " For assistance, call 1900 6668.")
             else:
                 # Dòng phân cách đã hiện sẵn trên thẻ; đưa cho AI thì nó chép lại nguyên văn vào câu trả lời.
                 ghi_chu = ghi_chu_kenh(kenh, khach)
                 if ngon_ngu.en():
                     ghi_chu = (ghi_chu + "\n" if ghi_chu else "") + "Respond entirely in English. Keep official tour names, exact dates and exact prices in VND; never convert currencies or invent prices."
+                if lich_su:
+                    ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + "Đang giữa cuộc trò chuyện: không chào lại khách."
+                suat = _rag.so_nguoi_chia_ngan_sach(req.message)
+                tong_tien = (_rag.trich_khoang_ngan_sach(req.message) or (None, _rag.trich_ngan_sach(req.message)))[1] if suat else None
+                if tong_tien:
+                    ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
+                        f"Số tiền khách nêu là TỔNG cho cả nhóm, tương đương khoảng {_tien_dong(int(tong_tien / suat))}/người lớn. Danh sách tour đã lọc "
+                        "theo mức đó: nói rõ bạn hiểu là tổng cho cả nhóm và nêu mức mỗi người này.")
+                if tuong_tu:
+                    ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
+                        f"Khách vừa xem tour “{dang_xem[0]['ten']}” (tour này VẪN đang bán) và muốn xem tour gần giống. Danh sách là các tour khác gần "
+                        "nhất: giới thiệu chúng, TUYỆT ĐỐI không nói là không có tour khách vừa xem, và không gọi là giống hệt.")
+                if _rag.che_dat(req.message) and not tours:
+                    ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
+                        "Khách chê giá / xin bớt: nói mình không tự giảm giá được, mời nhắn nhân viên hỏi ưu đãi, và hỏi mức ngân sách mong muốn để "
+                        "tìm tour rẻ hơn. Không nói là không tìm thấy tour.")
+                da_xem = dat_tour.danh_sach_dang_xem(session_key)
+                mot_trong_nhieu = bool(luot_chi) and len({l["tour_key"] for l in luot_chi}) == 1 and len(da_xem) > 1
                 if luot_chi:
                     ten_chi = " và ".join(dict.fromkeys(f"“{l['ten']}”" for l in luot_chi))
                     ghi_chu = (ghi_chu + chr(10) if ghi_chu else "") + (
                         f"Khách đang hỏi về tour vừa được gợi ý: {ten_chi}. Trả lời thẳng câu hỏi theo đúng dữ liệu tour này, "
-                        "không nói là không có tour và không giới thiệu tour khác."
+                        "không nói là không có tour và không giới thiệu tour khác. Số liệu đã có, khách hỏi mục nào thì trả lời thẳng mục đó, không mời gọi Hotline: "
+                        + "; ".join(f"“{_ten_ngan(l)}” {l['so_ngay']} ngày {max(l['so_ngay'] - 1, 0)} đêm, giá {_tien_dong(l['gia'])}/người lớn, khởi hành {_ngay_vn(l)}, còn {l.get('so_cho_con')} chỗ" for l in luot_chi)
+                        + "."
+                        + (" Khách chọn tour này trong danh sách vừa xem: " + "; ".join(f"{i}. {t['ten']}" for i, t in enumerate(da_xem, 1))
+                           + ". Không nói chỉ có 1 tour, không xin lỗi về danh sách." if mot_trong_nhieu else "")
+                        + (" Khách muốn SO SÁNH các tour này: nêu rõ điểm giống và khác về giá, số ngày, ngày đi, điểm tham quan."
+                           if chi_theo_thu_tu and len(tour_chi) > 1 else "")
                         + (" Khách xem nhiều tour hơn số này: nói rõ thông tin áp dụng cho tour nào và mời khách nêu tên tour khác nếu cần."
                            if theo_tour_dang_ban and len(dat_tour.tour_vua_goi_y(session_key)) > len(luot_chi) else ""))
                 if nhan_vien_vua_hoi:
@@ -1260,11 +1345,14 @@ def _xu_ly_chat_noi_bo(
                                    ghi_chu_kenh=ghi_chu, **({"chinh_sach": chinh_sach} if chinh_sach else {}))
                 # Giá là thứ khách tin nhất: câu nào AI nêu số tiền không có trong dữ liệu thật thì bỏ câu đó (thẻ tour vẫn hiện giá thật).
                 reply, gia_bia = kiem_tra_gia.loc_gia_bia(
-                    reply, tours, [req.message, chinh_sach or "", tin_nhan_vien or "", *(str(m.get("content") or "") for m in lich_su)])
+                    reply, tours, [req.message, chinh_sach or "", ghi_chu if tong_tien else "", tin_nhan_vien or "", *(str(m.get("content") or "") for m in lich_su)])
                 if gia_bia:
                     canh_bao = "gia_khong_nguon:" + ",".join(map(str, gia_bia[:5]))
                 if cau_bao_nhan_vien:
                     reply = bo_cau_xin_so(reply)
+                reply = chuot_cau_ai(reply, bool(lich_su))
+                if mot_trong_nhieu:
+                    reply = bo_cau_chi_co_mot_tour(reply)
         except Exception:
             # AI treo / hết quota / mất mạng: khách vẫn nhận được thẻ tour (đã tìm xong ở trên) thay vì lỗi 500.
             reply = None

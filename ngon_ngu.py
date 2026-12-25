@@ -70,6 +70,7 @@ _CUM_TU = {
     "days": "ngày", "day": "ngày", "nights": "đêm", "night": "đêm", "million": "triệu", "under": "dưới",
     "budget": "ngân sách", "price": "giá", "cost": "giá", "cheaper": "rẻ hơn", "cheapest": "rẻ nhất",
     "hotline": "hotline", "staff": "nhân viên", "agent": "nhân viên", "talk to": "gặp", "speak to": "gặp",
+    "cancellation policy": "chính sách huỷ tour", "cancellation fee": "phí huỷ tour", "cancellation": "huỷ tour",
     "deposit": "đặt cọc", "refund": "hoàn tiền", "payment": "thanh toán", "included": "bao gồm",
     "flights": "vé máy bay", "flight": "vé máy bay", "hotel": "khách sạn", "available": "còn chỗ",
     "january": "tháng 1", "february": "tháng 2", "march": "tháng 3", "april": "tháng 4", "in may": "tháng 5",

@@ -12,6 +12,16 @@ hạ tầng (đổi theo môi trường), khác bản chất với luật nghi�
 VUNG_DIEM_DEN = {
     "đông nam á": {"Thái Lan", "Singapore", "Malaysia", "Kuala Lumpur", "Indonesia", "Campuchia", "Lào", "Philippines", "Myanmar", "Brunei"},
 }
+# Vùng -> chữ có trong TÊN tour. Trong nước không dùng được diem_den vì tour Tây Bắc ghi điểm đến "Hà Nội" (test thật 25/12/2026:
+# "tour tay bac" bị trả "chưa có", kèm thẻ tour Nga).
+VUNG_THEO_TEN = {
+    "tây bắc": ("sapa", "sa pa", "mộc châu", "điện biên", "mai châu", "mù cang chải", "lai châu", "sơn la"),
+    "đông bắc": ("hà giang", "cao bằng", "bắc kạn", "hạ long", "lạng sơn", "yên tử"),
+    "tây nguyên": ("tây nguyên", "đắk nông", "đà lạt", "buôn ma thuột", "pleiku", "măng đen", "kon tum"),
+    "miền trung": ("miền trung", "đà nẵng", "huế", "hội an", "quy nhơn", "phú yên", "nha trang", "quảng bình", "phong nha"),
+    "trung đông": ("dubai", "abu dhabi", "jordan", "ai cập", "thổ nhĩ kỳ", "qatar", "israel"),
+    "đông bắc á": ("nhật bản", "hàn quốc", "đài loan", "trung quốc", "hong kong", "hồng kông", "triều tiên"),
+}
 
 # ═══════════════════════════════════════════════════════════════════════
 # TÌM KIẾM / GỢI Ý TOUR (rag.py)
@@ -298,6 +308,7 @@ ALIAS_DIEM_DEN = {
 # rag.py tự kiểm lúc chạy xem dữ liệu có tour mang tên đó không — nơi nào công ty mở tour sau này thì tự hết bị
 # chặn, không phải sửa danh sách. KHÔNG thêm nơi khởi hành (Sài Gòn, TP.HCM): "đi chơi gần Sài Gòn" vẫn cần ra tour.
 DIA_DANH_PHO_BIEN = (
+    "sao hoả", "sao hỏa", "mặt trăng",
     # Châu lục / vùng
     "châu phi", "châu mỹ", "nam mỹ", "bắc mỹ", "trung mỹ", "châu úc", "trung đông", "trung á",
     "nam cực", "bắc cực", "đông âu", "tây âu", "nam âu",
@@ -633,7 +644,7 @@ QUY TẮC BẮT BUỘC:
   khoảng bao nhiêu để mình gợi ý đúng tour nhé?"). Không hỏi dồn hết 1 lúc
   quá 2 câu hỏi.
 - LƯU Ý VỀ SÁP NHẬP TỈNH THÀNH: kể từ 12/6/2025, nhiều tỉnh cũ đã hợp nhất
-  thành tỉnh mới (Nghị quyết 202/2025/QH15). Liên quan tới dữ liệu tour hiện
+  thành tỉnh mới (không nêu số nghị quyết hay văn bản pháp luật với khách). Liên quan tới dữ liệu tour hiện
   có: tỉnh Lâm Đồng (mới) = Lâm Đồng cũ + Đắk Nông + Bình Thuận; tỉnh Khánh
   Hòa (mới) = Khánh Hòa cũ + Ninh Thuận; tỉnh An Giang (mới) = An Giang cũ +
   Kiên Giang cũ. Field "diem_den" trong JSON có thể ghi tên tỉnh MỚI (VD tour
@@ -724,8 +735,10 @@ AN TOÀN:
   của BenThanh Tourist. Từ chối lịch sự trong 1 câu rồi mời khách hỏi về tour.
 - Không được hứa hay tự áp giảm giá, miễn phí, khuyến mãi, quà tặng, giữ
   chỗ, cam kết nào ngoài dữ liệu thẻ tour và khối CHÍNH SÁCH ở trên. Khách
-  đòi giảm giá thì nói mình không có quyền quyết định và mời xem mục Voucher
-  trong app hoặc nhắn "gặp nhân viên".
+  đòi giảm giá thì nói mình không có quyền quyết định và mời nhắn "gặp nhân viên".
+- Mức độ đi bộ, xe điện, thang máy, độ dốc, tiêu chuẩn khách sạn, hãng bay: chỉ nêu khi
+  có trong dữ liệu. Không có thì không khẳng định tour "ít đi bộ" hay "nhẹ nhàng",
+  dùng CÂU MỜI LIÊN HỆ (cũng không nói "không có trong dữ liệu hệ thống").
 
 PHẠM VI: chỉ trả lời về du lịch, tour và dịch vụ của BenThanh Tourist. Các
 yêu cầu khác (viết code, làm bài tập, chính trị, dự báo thời tiết thực tế,

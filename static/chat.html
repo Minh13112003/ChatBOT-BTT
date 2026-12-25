@@ -584,6 +584,9 @@ createApp({
       const chu = cauHoiDangNhap.value.trim();
       // Ảnh xem trước dùng đường dẫn tạm của trình duyệt; không lưu vào kho vì đường dẫn này mất khi tải lại trang.
       danhSachTinNhan.value.push({ vaiTro: "user", noiDung: chu, tep: { url: laAnh ? URL.createObjectURL(tep) : "#", type: tep.type, name: tep.name }, tamThoi: true, luc: Date.now() });
+      const tinTep = danhSachTinNhan.value[danhSachTinNhan.value.length - 1];
+      // Tệp không gửi được (hỏng, giả ảnh, mất mạng): thay khung xem trước bằng dòng chữ, không để lại khung ảnh vỡ.
+      const boTepLoi = () => { tinTep.tep = null; tinTep.noiDung = [chu, `[Chưa gửi được: ${tep.name}]`].filter(Boolean).join("\n"); };
       cauHoiDangNhap.value = "";
       nextTick(tuGianONhap);
       dangChoPhanHoi.value = true;
@@ -605,12 +608,14 @@ createApp({
         try { data = await res.json(); } catch (e) { /* không phải JSON */ }
         if (!res.ok) {
           const loiMay = (data && data.message) || (res.status === 429 ? "Bạn thao tác hơi nhanh, thử lại sau ít phút nhé." : "Hiện chưa gửi được ảnh hoặc file, bạn thử lại sau ít phút nhé.");
+          boTepLoi();
           danhSachTinNhan.value.push({ vaiTro: "bot", noiDung: loiMay, tours: [], luc: Date.now() });
           return;
         }
         if (data.che_do === "STAFF" && !data.reply) return;
         danhSachTinNhan.value.push({ vaiTro: "bot", noiDung: data.reply, tours: [], luc: Date.now() });
       } catch (e) {
+        boTepLoi();
         danhSachTinNhan.value.push({ vaiTro: "bot", noiDung: "Mình chưa kết nối được. Bạn kiểm tra mạng rồi thử lại nhé.", tours: [], luc: Date.now() });
       } finally {
         luuTin();

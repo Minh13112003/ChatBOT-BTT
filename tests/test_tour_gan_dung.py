@@ -26,7 +26,7 @@ TQ_TET = luot("tq-tet", "Du Lịch Trung Quốc (Tết Âm Lịch): Thượng H�
 TQ_7 = luot("tq-7", "Du Lịch Trung Quốc: Hàng Châu", 7, ngay(10), "Trung Quốc", 19_990_000)
 NHAT_6 = luot("nb-6", "Du Lịch Nhật Bản (Tết Âm Lịch): Tokyo", 6, nam_sau("02-08"), "Nhật Bản", 40_000_000)
 DA_LAT = luot("dl", "Du Lịch Đà Lạt: Thác Datanla", 3, ngay(20), "Lâm Đồng", 3_790_000, "Trong Nước")
-DAK_NONG = luot("dn", "Du Lịch Tây Nguyên: Đắk Nông", 2, ngay(5), "Lâm Đồng", 2_690_000, "Trong Nước")
+DAK_NONG = luot("dn", "Du Lịch Tây Nguyên: Đắk Nông", 2, nam_sau("03-16"), "Lâm Đồng", 2_690_000, "Trong Nước")
 DU_LIEU = [TQ_TET, TQ_7, NHAT_6, DA_LAT, DAK_NONG]
 
 

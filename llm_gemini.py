@@ -21,6 +21,10 @@ THOI_GIAN_TOI_THIEU_DE_HOI_LAI_GIAY = 3.0
 MUC_SUY_LUAN = "low"
 
 # max_retries=0: SDK tự thử lại ngầm (kèm chờ) từng làm 1 câu treo tới 253s; việc thử lại do hoi_gemini điều khiển.
+# Gồm cả token suy luận ẩn. Đo thật 25/12/2026: suy luận dùng tới 1.440 token nên mức 1.500 cũ làm câu trả lời cụt sau vài chữ rồi phải hỏi lại
+# (chậm 16 giây). Đây chỉ là trần, câu ngắn vẫn tốn như cũ.
+TOKEN_TRA_LOI_TOI_DA = 4000
+
 client = OpenAI(api_key=GEMINI_API_KEY, base_url=GEMINI_BASE_URL, timeout=TIMEOUT_MODEL_CHINH_GIAY, max_retries=0)
 
 _LOI_NEN_THU_LAI = (openai.APITimeoutError, openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)
@@ -79,7 +83,8 @@ def _bi_cat_giua_chung(noi_dung: str, finish_reason: str | None) -> bool:
 def _cat_ve_cau_tron_ven(noi_dung: str) -> str:
     """Bỏ phần dở dang cuối, giữ tới hết câu hoặc hết dòng gần nhất. Dấu chấm trong "10.000.000" không phải hết câu."""
     moc_cat = [m.end() for m in re.finditer(r"[.!?…](?=\s|$)|\n", noi_dung)]
-    return noi_dung[: moc_cat[-1]].strip() if moc_cat else ""
+    con_lai = noi_dung[: moc_cat[-1]].strip() if moc_cat else ""
+    return con_lai[:-1].rstrip() + "." if con_lai.endswith(":") else con_lai  # "… như sau:" mà danh sách phía sau đã bị cắt
 
 
 def hoi_gemini(cau_hoi: str, tours: list[dict], lich_su: list[dict], tin_nhan_vien: str | None = None, ghi_chu_kenh: str | None = None,
@@ -102,7 +107,7 @@ def hoi_gemini(cau_hoi: str, tours: list[dict], lich_su: list[dict], tin_nhan_vi
 
     def goi(model: str, timeout: float):
         response = client.chat.completions.create(
-            model=model, max_tokens=1500, messages=messages, timeout=timeout, reasoning_effort=MUC_SUY_LUAN,
+            model=model, max_tokens=TOKEN_TRA_LOI_TOI_DA, messages=messages, timeout=timeout, reasoning_effort=MUC_SUY_LUAN,
         )
         _ghi_token(response, model)
         lua_chon = response.choices[0]
